@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -40,6 +40,13 @@ def get_clip(db: Session, clip_id: uuid.UUID) -> Clip:
     if clip is None:
         raise NotFoundError("Clip no encontrado")
     return clip
+
+
+def count_clips_by_status(db: Session) -> dict[str, int]:
+    """Número de clips por estado (todos los estados presentes, aunque sea con 0)."""
+    rows = db.execute(select(Clip.status, func.count()).group_by(Clip.status)).all()
+    counts = {status.value: total for status, total in rows}
+    return {status.value: counts.get(status.value, 0) for status in ClipStatus}
 
 
 def list_clips(

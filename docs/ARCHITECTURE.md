@@ -1,6 +1,6 @@
-# Arquitectura – CLIP FACTORY (Fase 1 – `v0.1.0` + Fase 2 en curso)
+# Arquitectura – CLIP FACTORY `v0.2.0` (Fase 2 – Local Media Pipeline y MCP)
 
-Este documento describe lo que **realmente está construido**: la base `v0.1.0` (Fase 1) y las etapas de la Fase 2 ya integradas (2.1: transcripciones y clips; 2.2: worker ARQ sobre Redis; 2.3: transcripción local con faster-whisper; 2.4: Clip Engine con FFmpeg/NVENC), sus decisiones, sus límites conocidos y los puntos donde se conectará el resto de la Fase 2.
+Este documento describe lo que **realmente está construido**: la base `v0.1.0` (Fase 1) y la Fase 2 completa (2.1: transcripciones y clips; 2.2: worker ARQ sobre Redis; 2.3: transcripción local con faster-whisper; 2.4: Clip Engine con FFmpeg/NVENC y vista `/clips`; 2.5: servidor MCP local), sus decisiones, sus límites conocidos y la hoja de ruta de la Fase 3.
 
 ## 1. Visión general
 
@@ -23,7 +23,22 @@ Navegador ──► Dashboard (React/Vite, 127.0.0.1:5173)
                              archive/             (pruebas rápidas y deterministas)
 ```
 
-Backend, worker y dashboard corren **nativos en Windows 11**; solo PostgreSQL y Redis corren en Docker Compose, ligados a `127.0.0.1`.
+Backend, worker, servidor MCP y dashboard corren **nativos en Windows 11**; solo PostgreSQL y Redis corren en Docker Compose, ligados a `127.0.0.1`.
+
+### Pipeline de la Fase 2
+
+```
+Claude Desktop ──stdio──► Servidor MCP (app/mcp_server.py)  ─┐   (11 herramientas; sin puertos)
+Dashboard ──HTTP /api/v1─► API FastAPI                       ├─► app/services/*  (derechos, validación, auditoría)
+                                                             ┘          │
+                                                                        ▼ encola job_id en Redis (ARQ)
+Fuente ─► Worker ARQ ─► run_transcribe_job:  ffmpeg (WAV 16 kHz mono) ─► faster-whisper (CUDA/CPU) ─► Transcript
+                    └─► run_clip_render_job: srt + ffmpeg h264_nvenc 1080x1920 + loudnorm 48 kHz ─► completed/{clip}.mp4
+                                                                        │
+                                  Clip y trabajo en `review` ─► revisión HUMANA en /clips (aprobar / rechazar)
+```
+
+Las dos puertas de entrada (API y MCP) comparten los mismos servicios, por lo que las reglas de derechos y plataforma no dependen del cliente.
 
 ## 2. Stack
 
@@ -33,6 +48,7 @@ Backend, worker y dashboard corren **nativos en Windows 11**; solo PostgreSQL y 
 | Datos | SQLAlchemy 2.0, psycopg 3, Alembic, PostgreSQL 16 |
 | Cola de trabajos | ARQ 0.28 sobre Redis 7 (también usado por el health check). ARQ exige `redis-py` 5.x |
 | Medios e IA local | FFmpeg/ffprobe (ejecutados con `shell=False`), faster-whisper (CTranslate2) con CUDA mediante las ruedas `nvidia-cublas-cu12`/`nvidia-cudnn-cu12` (sin CUDA Toolkit), NVENC (`h264_nvenc`) con respaldo a `libx264` |
+| Integración con Claude | SDK oficial `mcp` 2.x (`MCPServer`, transporte `stdio`) |
 | Dashboard | React 19, TypeScript, Vite, Tailwind CSS 4, react-router-dom, lucide-react |
 | Calidad | pytest, httpx, ruff, `tsc --noEmit` |
 | Infraestructura | Docker Compose (solo PostgreSQL y Redis) |
@@ -62,6 +78,13 @@ Backend, worker y dashboard corren **nativos en Windows 11**; solo PostgreSQL y 
 
 - **Decisión:** toda la lógica vive en `backend/app/services/` y se expone bajo `/api/v1`, para reutilizarla en futuras integraciones MCP. `Rights` se relaciona 1:N con `Source`, y la auditoría queda indexada en `SystemLog`.
 - **Aplicación real:** los routers son delgados (validan entrada y delegan). Los servicios reciben una `Session` y esquemas Pydantic, y lanzan errores de negocio (`NotFoundError` 404, `ConflictError` 409, `BusinessValidationError` 422) que un único manejador convierte en HTTP.
+
+### ADR-004: Servidor MCP local y controlado
+
+- **Decisión:** Claude Desktop se conecta mediante un servidor MCP **local por `stdio`** (`python -m app.mcp_server`), lanzado por el propio Claude Desktop como proceso hijo. No hay servidor HTTP ni puertos abiertos.
+- **Por qué:** mantiene el principio local-first, evita exponer la API sin autenticación (limitación conocida) y reutiliza las reglas de ADR-003 en lugar de duplicarlas.
+- **Límites duros (por diseño, no configurables):** el servidor no registra herramientas para aprobar clips, publicar, crear/editar/revocar `Rights`, borrar registros ni leer o escribir archivos arbitrarios. Un test verifica la lista exacta de herramientas y que ninguna combine esas capacidades. Aprobar y gestionar derechos son decisiones humanas, en el Dashboard.
+- **Consecuencias:** Claude puede *proponer* trabajo (clips `candidate`, transcripciones, renders) y consultar el estado, pero toda decisión legal o editorial final queda en manos de una persona. Se usa `MCPServer` del SDK 2.x (en la 1.x se llamaba `FastMCP`).
 
 ### Decisiones técnicas aplicadas durante el desarrollo
 
@@ -159,7 +182,21 @@ Un candado serializa las transcripciones dentro de cada proceso para no saturar 
 
 Si algo falla, el trabajo y el clip quedan en `error` con un mensaje sin rutas del sistema. `GET /api/v1/clips/{id}/media` sirve el MP4 (`FileResponse`, con `Range`) tras validar `output_path` con `storage.py`; responde `404` si aún no hay video.
 
-## 6. Seguridad y cumplimiento en v0.1
+### Servidor MCP (etapa 2.5)
+
+`app/mcp_server.py` registra 11 herramientas con `MCPServer("clip-factory")` y las ejecuta siempre a través de `app/services/` con una sesión propia de SQLAlchemy:
+
+| Tipo | Herramientas |
+| --- | --- |
+| Lectura (datos no sensibles) | `get_system_overview`, `list_channels`, `list_sources` (con autorización efectiva), `list_transcripts`, `get_transcript` (texto completo y segmentos), `list_clips`, `list_jobs`, `list_recent_logs` |
+| Escritura controlada | `propose_clip_candidate` (siempre `candidate`; valida tiempos, la transcripción y su duración), `enqueue_transcription` y `enqueue_clip_render` (mismo servicio y mismo guardián de derechos/plataforma que `POST /sources/{id}/transcribe` y `POST /clips/{id}/render`) |
+
+- **Auditoría:** las escrituras y los bloqueos quedan en `system_logs` con `component="mcp"` (`mcp.clip_proposed`, `mcp.transcription_enqueued`, `mcp.clip_render_enqueued`, `mcp.*_blocked` para `409` y `mcp.*_failed` para el resto). Las lecturas no se auditan, para no saturar el registro.
+- **Errores:** los errores de negocio (`AppError`) y de validación se convierten en errores de herramienta con un mensaje claro; si faltan derechos o la plataforma no está permitida, no se encola nada.
+- **Dispatcher:** el servidor exige `JOB_DISPATCHER_MODE=arq` (no tiene bucle de `BackgroundTasks`); en modo `background` rechaza las herramientas de encolado.
+- **stdout reservado al protocolo:** en `stdio`, stdout es el canal JSON-RPC. El servidor configura el logging hacia `stderr` y no importa `app.main`; una prueba arranca el proceso real y comprueba que stdout queda vacío.
+
+## 6. Seguridad y cumplimiento en v0.2
 
 - **Red:** todo ligado a `127.0.0.1` (API, Vite, PostgreSQL y Redis en Docker). La API no se puede configurar para escuchar fuera de loopback.
 - **CORS:** solo los orígenes de `CORS_ORIGINS`; sin credenciales.
@@ -167,11 +204,13 @@ Si algo falla, el trabajo y el clip quedan en `error` con un mensaje sin rutas d
 - **Auditoría:** `record_log` sustituye por `[REDACTED]` el valor de cualquier clave que contenga `password`, `secret`, `token` o `key` antes de guardar.
 - **Validación de entrada:** esquemas Pydantic estrictos (`extra="forbid"` en actualizaciones, plataformas permitidas validadas, fechas con zona, URLs `http(s)`).
 - **Ejecución de herramientas externas:** FFmpeg y ffprobe se invocan solo con listas de argumentos y `shell=False`, con rutas validadas dentro de `STORAGE_ROOT`; la salida de error se resume sin rutas absolutas.
+- **Servidor MCP:** transporte `stdio` (sin puertos), sin herramientas de aprobación, publicación, edición de `Rights`, borrado ni acceso a archivos arbitrarios; todo pasa por `app/services/` y se audita con `component="mcp"` (ADR-004). Sus respuestas solo incluyen datos no sensibles y rutas relativas a `storage/`.
 - **Cumplimiento:** el sistema exige un `Rights` verificado y vigente para avanzar trabajos, transcribir, renderizar y aprobar clips, y no permite publicar. No sustituye la revisión legal de cada acuerdo.
 
 ## 7. Limitaciones conocidas
 
-- **Sin autenticación ni autorización:** la API confía en el aislamiento por loopback. Debe resolverse antes de exponer cualquier integración (n8n, MCP, acceso remoto).
+- **Sin autenticación ni autorización:** la API confía en el aislamiento por loopback, y el servidor MCP en que solo Claude Desktop (local) lo lanza. Debe resolverse antes de exponer cualquier integración remota (n8n, acceso desde otra máquina).
+- **MCP:** las lecturas no se auditan; cada lista devuelve hasta 200 registros sin paginación; las herramientas de encolado exigen `JOB_DISPATCHER_MODE=arq` y el worker en marcha. Claude puede proponer clips candidatos pero no hay detección automática de momentos en el backend.
 - **`commercial_use_allowed` es informativo.** Desde la etapa 2.1 el guardián **sí** valida `allowed_platforms`: si la lista no está vacía y la plataforma del canal no figura en ella, bloquea con `409` y registra un `warning` (`job.platform_blocked` / `clip.platform_blocked`). Una lista vacía significa «sin restricción».
 - **Sin publicación ni selección automática de clips:** los candidatos se crean a mano; la publicación real sigue bloqueada por diseño.
 - **Un único tipo de render:** vertical 9:16 con recorte central (`crop`) y un solo estilo de subtítulos; no hay reencuadre inteligente ni edición adicional.
@@ -181,10 +220,10 @@ Si algo falla, el trabajo y el clip quedan en `error` con un mensaje sin rutas d
 - **Paginación básica:** `limit` (máx. 500) y `offset`, sin totales; el dashboard carga hasta 500 registros por lista. El dashboard muestra clips (`/clips`) pero aún no transcripciones ni el modo del dispatcher.
 - **Sin máquina de estados completa para clips:** se protege el paso a `approved` (derechos y plataforma) y el render solo parte de ciertos estados; el resto de cambios vía `PATCH` es libre.
 - **Dependencias del backend sin fijar** (`pyproject.toml` sin lockfile); ARQ obliga a `redis-py` 5.x. El dashboard sí fija versiones con `package-lock.json`.
-- **Sin CI ni pruebas del dashboard:** la interfaz se verificó con `tsc`, el build y pruebas manuales; el backend tiene 167 pruebas automatizadas (FFmpeg y Whisper se simulan en ellas; la ejecución real se verificó a mano con NVENC y CUDA).
+- **Sin CI ni pruebas del dashboard:** la interfaz se verificó con `tsc`, el build y pruebas manuales; el backend tiene 193 pruebas automatizadas (FFmpeg y Whisper se simulan en ellas; la ejecución real se verificó a mano con NVENC y CUDA).
 - **Sin política de retención** para `system_logs`.
 
-## 8. Mapa de integración para la Fase 2
+## 8. Mapa de integración de la Fase 2 (resultado)
 
 | Capacidad | Dónde se conecta | Enfoque |
 | --- | --- | --- |
@@ -192,5 +231,18 @@ Si algo falla, el trabajo y el clip quedan en `error` con un mensaje sin rutas d
 | **FFmpeg** ✅ *(etapas 2.3 y 2.4)* | `services/media_service.py`, `services/clip_render_service.py` | Hecho: extracción de audio y render 9:16 con NVENC, leyendo con `storage.resolve_in_storage`, escribiendo en `processing/` y publicando en `completed/`, con metadatos en `output_payload`. Proceso nativo de Windows (ADR-001). |
 | **Whisper local (GPU RTX 4060)** ✅ *(etapa 2.3)* | `services/transcription_service.py` | Hecho: faster-whisper nativo en Windows con CUDA (`float16`) y respaldo a CPU. Con 8 GB de VRAM conviene `small` o `medium`; `large-v3` queda justo. Siguiente paso natural: selección automática de clips a partir de la transcripción. |
 | **n8n** | Llamadas HTTP a `/api/v1` | Contenedor propio ligado a `127.0.0.1`. **Requiere antes** autenticación en la API (sección 7). Usaría los mismos endpoints, por lo que hereda las reglas de derechos. |
-| **MCP** | Herramientas que invocan directamente `backend/app/services/` | Cada herramienta envuelve una función de servicio (`create_job`, `transition_job`, etc.) y traduce `AppError` a respuestas de herramienta. Es la razón de la ADR-003: las reglas no están en los routers. |
+| **MCP** ✅ *(etapa 2.5)* | `app/mcp_server.py` | Hecho: 11 herramientas locales por `stdio` que invocan `backend/app/services/`, traducen `AppError` a errores de herramienta y auditan con `component="mcp"`. Es la razón de la ADR-003: las reglas no están en los routers. Límites duros en ADR-004. |
 | **Publicación real** | `job_service.transition_job` | Hoy bloqueada por diseño. Habilitarla debe ser una decisión explícita (bandera de configuración, revisión humana previa y auditoría), nunca un efecto lateral de otra integración. |
+
+## 9. Hoja de ruta (Fase 3)
+
+Propuesta ordenada por dependencias; nada de esto está implementado en `v0.2.0`.
+
+1. **Autenticación local de la API.** Prerrequisito de cualquier integración que salga del equipo (n8n, otra máquina). Opciones: token local por cabecera o usuarios con roles; el servidor MCP seguiría siendo local.
+2. **Operación y calidad.** Fijar dependencias (lockfile del backend), CI (`ruff`, `pytest`, `tsc`, build), pruebas del dashboard, retención de `system_logs` y copias de seguridad de PostgreSQL.
+3. **Dashboard completo del pipeline.** Ver y revisar transcripciones, editar el rango de un clip, aprobar por lote y mostrar la actividad `component="mcp"` y el modo del dispatcher.
+4. **Selección asistida de clips.** Que Claude (vía MCP) o un servicio local puntúe momentos de la transcripción y proponga candidatos con `editorial_score`; siempre como `candidate`, sin saltarse la revisión humana.
+5. **Render avanzado.** Reencuadre inteligente (seguimiento de rostro), estilos de subtítulos, subtítulos por palabra, otros formatos de aspecto y códecs; programación de GPU para varios trabajos a la vez.
+6. **Reglas de derechos más finas.** Hacer cumplir también `commercial_use_allowed` y restricciones por canal; alertas de permisos próximos a vencer.
+7. **n8n.** Automatizaciones locales sobre `/api/v1` (con autenticación), por ejemplo avisos cuando un clip llega a `review`.
+8. **Publicación asistida (decisión explícita).** Solo con aprobación humana por clip, bandera de configuración, auditoría completa y revisión legal previa; hoy está bloqueada por diseño y nada la habilita de forma implícita.

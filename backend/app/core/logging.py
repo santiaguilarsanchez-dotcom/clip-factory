@@ -2,6 +2,7 @@
 
 import logging
 import sys
+from typing import TextIO
 
 _SENSITIVE_MARKERS = ("password", "secret", "token", "apikey", "api_key")
 
@@ -18,8 +19,9 @@ class _RedactFilter(logging.Filter):
         return True
 
 
-def configure_logging(level: str = "INFO") -> None:
-    handler = logging.StreamHandler(sys.stdout)
+def configure_logging(level: str = "INFO", stream: TextIO | None = None) -> None:
+    """Logging a consola. `stream=sys.stderr` es obligatorio en servidores MCP por stdio."""
+    handler = logging.StreamHandler(stream or sys.stdout)
     handler.setFormatter(
         logging.Formatter(
             "ts=%(asctime)s level=%(levelname)s logger=%(name)s msg=%(message)s",

@@ -1,4 +1,4 @@
-# Configuración – CLIP FACTORY v0.1.0
+# Configuración – CLIP FACTORY v0.2.0
 
 Guía reproducible para Windows 11 (PowerShell). Todos los comandos asumen que partes de la **raíz del repositorio** salvo que se indique otra carpeta.
 
@@ -244,6 +244,85 @@ cd backend; .\.venv\Scripts\arq.exe app.worker.WorkerSettings
 ```powershell
 cd dashboard; npm run dev
 ```
+
+## Conectar CLIP FACTORY con Claude Desktop (MCP)
+
+El servidor MCP local (`app/mcp_server.py`) permite que Claude Desktop consulte CLIP FACTORY y proponga clips. Usa el transporte `stdio`: **Claude Desktop lo lanza como proceso hijo y no abre ningún puerto**. Esta guía no modifica tu configuración de Claude Desktop: tú copias el bloque.
+
+### Requisitos
+
+- Docker en marcha (PostgreSQL y Redis) y el `.env` creado (secciones 1 y 2).
+- El backend instalado con `pip install -e ".[dev,cuda]"` (sección 3). Incluye el SDK `mcp` y deja el paquete `app` importable desde cualquier carpeta, por lo que no hace falta `cwd`.
+- `JOB_DISPATCHER_MODE=arq` y el **worker ARQ** en marcha para que `enqueue_transcription` y `enqueue_clip_render` avancen. Con `background` esas dos herramientas se rechazan.
+- Las migraciones aplicadas (`alembic upgrade head`).
+
+### Bloque JSON
+
+Abre el archivo de configuración de Claude Desktop (*Ajustes → Desarrollador → Editar configuración*, o directamente `%APPDATA%\Claude\claude_desktop_config.json`) y añade `clip-factory` dentro de `mcpServers`. Sustituye `<RUTA_AL_PROYECTO>` por la carpeta del repositorio, con las barras invertidas **dobles** que exige JSON:
+
+```json
+{
+  "mcpServers": {
+    "clip-factory": {
+      "command": "<RUTA_AL_PROYECTO>\\backend\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "app.mcp_server"]
+    }
+  }
+}
+```
+
+Ejemplo con la ruta `C:\Users\<your-user>\Projects\CLIP-FACTORY`:
+
+```json
+{
+  "mcpServers": {
+    "clip-factory": {
+      "command": "C:\\Users\\<your-user>\\Projects\\CLIP-FACTORY\\backend\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "app.mcp_server"]
+    }
+  }
+}
+```
+
+Si el archivo ya tiene otros servidores, añade solo la entrada `"clip-factory": { ... }` dentro de `mcpServers`, sin borrar las demás. Para obtener la ruta exacta del intérprete, desde la raíz del repositorio:
+
+```powershell
+(Resolve-Path .\backend\.venv\Scripts\python.exe).Path
+```
+
+Cierra Claude Desktop **por completo** (también desde la bandeja del sistema) y vuelve a abrirlo. Debería aparecer el servidor `clip-factory` con sus 11 herramientas. Para probarlo, pídele: «Usa `get_system_overview` y dime cómo está el sistema».
+
+### Herramientas disponibles
+
+| Herramienta | Tipo | Qué hace |
+| --- | --- | --- |
+| `get_system_overview` | lectura | Salud, canales, fuentes, trabajos, clips y últimos logs |
+| `list_channels(status, platform)` | lectura | Canales, con filtros opcionales |
+| `list_sources(status)` | lectura | Fuentes con su estado efectivo de autorización (Rights) |
+| `list_transcripts(source_id)` | lectura | Resumen de transcripciones (sin el texto completo) |
+| `get_transcript(transcript_id)` | lectura | Texto completo y segmentos `{start, end, text}` para que Claude detecte momentos |
+| `list_clips(status, source_id, channel_id)` | lectura | Clips, con filtros opcionales |
+| `list_jobs(status)` | lectura | Trabajos de procesamiento |
+| `list_recent_logs(limit, level)` | lectura | Últimos registros de auditoría (máx. 100) |
+| `propose_clip_candidate(...)` | escritura | Crea un clip **siempre en `candidate`**; valida tiempos y la relación con la transcripción |
+| `enqueue_transcription(source_id, channel_id, language)` | escritura | Encola la transcripción local (mismo guardián de derechos que la API) |
+| `enqueue_clip_render(clip_id)` | escritura | Encola el render 9:16; el clip termina siempre en `review` |
+
+### Límites de seguridad (no configurables)
+
+El servidor MCP **no ofrece** herramientas para aprobar clips, publicar, crear/editar/revocar `Rights`, borrar registros ni leer o escribir archivos arbitrarios. Aprobar y gestionar derechos son decisiones humanas, en el Dashboard. Además:
+
+- Cada operación pasa por `backend/app/services/` (mismas validaciones y mismo guardián de derechos y plataforma que la API): si faltan derechos o la plataforma no está permitida, la herramienta devuelve un error claro y **no encola nada**.
+- Las escrituras y los bloqueos se registran en `system_logs` con `component="mcp"` (eventos `mcp.clip_proposed`, `mcp.transcription_enqueued`, `mcp.clip_render_enqueued`, `mcp.*_blocked` y `mcp.*_failed`). Las lecturas no se auditan. Consúltalos en el dashboard (`/status`, filtro de componente `mcp`) o en `http://127.0.0.1:8000/api/v1/logs?component=mcp`.
+- Las respuestas solo contienen datos no sensibles: rutas relativas a `storage/`, sin contraseñas ni rutas del sistema.
+
+### Solución de problemas del MCP
+
+- **Claude Desktop muestra el servidor como desconectado:** revisa el log `%APPDATA%\Claude\logs\mcp-server-clip-factory.log`. Lo habitual es una ruta mal escrita en `command` (barras sin duplicar) o un `.env` ausente.
+- **Las herramientas devuelven errores de conexión:** Docker (PostgreSQL y Redis) no está en marcha, o faltan las migraciones.
+- **`enqueue_*` dice que requiere `JOB_DISPATCHER_MODE=arq`:** cámbialo en `.env` y reinicia Claude Desktop (el servidor lee la configuración al arrancar).
+- **Un trabajo encolado no avanza:** el worker ARQ no está en marcha (sección 3).
+- **Probar el servidor a mano:** `.\.venv\Scripts\python -m app.mcp_server` (desde `backend/`) arranca y queda esperando mensajes por la entrada estándar; solo escribe en `stderr`. Salir con `Ctrl+C`.
 
 ## Resetear la base de desarrollo desde cero
 
