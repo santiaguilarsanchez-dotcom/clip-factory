@@ -88,7 +88,7 @@ export default function Jobs() {
                 <th className={thClass}>Progreso</th>
                 <th className={thClass}>Canal</th>
                 <th className={thClass}>Fuente</th>
-                <th className={thClass}>Creado</th>
+                <th className={`${thClass} hidden xl:table-cell`}>Creado</th>
               </tr>
             </thead>
             <tbody>
@@ -121,7 +121,7 @@ export default function Jobs() {
                   </td>
                   <td className={tdClass}>{channelName(job.channel_id)}</td>
                   <td className={tdClass}>{sourceName(job.source_id)}</td>
-                  <td className={`${tdClass} whitespace-nowrap text-slate-400`}>
+                  <td className={`${tdClass} hidden whitespace-nowrap text-slate-400 xl:table-cell`}>
                     {fmtDate(job.created_at)}
                   </td>
                 </tr>

@@ -434,8 +434,8 @@ function RightsTab() {
                 <th className={thClass}>Titular</th>
                 <th className={thClass}>Evidencia</th>
                 <th className={thClass}>Alcance</th>
-                <th className={thClass}>Plataformas</th>
-                <th className={thClass}>Comercial</th>
+                <th className={`${thClass} hidden xl:table-cell`}>Plataformas</th>
+                <th className={`${thClass} hidden xl:table-cell`}>Comercial</th>
                 <th className={thClass}>Vigencia</th>
                 <th className={thClass}>Verificación</th>
                 <th className={thClass}>Vigente hoy</th>
@@ -459,14 +459,14 @@ function RightsTab() {
                       <div className="mt-1 text-amber-400/80">Restricciones: {item.restrictions}</div>
                     ) : null}
                   </td>
-                  <td className={`${tdClass} text-xs`}>
+                  <td className={`${tdClass} hidden text-xs xl:table-cell`}>
                     {item.allowed_platforms.length
                       ? item.allowed_platforms
                           .map((p) => PLATFORM_LABEL[p as ChannelPlatform] ?? p)
                           .join(", ")
                       : "—"}
                   </td>
-                  <td className={tdClass}>
+                  <td className={`${tdClass} hidden xl:table-cell`}>
                     {item.commercial_use_allowed === null
                       ? "—"
                       : item.commercial_use_allowed

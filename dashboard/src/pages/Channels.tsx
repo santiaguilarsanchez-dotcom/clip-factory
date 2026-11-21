@@ -129,7 +129,7 @@ export default function Channels() {
                 <th className={thClass}>Temática</th>
                 <th className={thClass}>Idioma</th>
                 <th className={thClass}>Estado</th>
-                <th className={thClass}>Creado</th>
+                <th className={`${thClass} hidden xl:table-cell`}>Creado</th>
                 <th className={thClass} />
               </tr>
             </thead>
@@ -150,7 +150,7 @@ export default function Channels() {
                       {CHANNEL_STATUS_LABEL[channel.status]}
                     </Badge>
                   </td>
-                  <td className={`${tdClass} whitespace-nowrap text-slate-400`}>
+                  <td className={`${tdClass} hidden whitespace-nowrap text-slate-400 xl:table-cell`}>
                     {fmtDate(channel.created_at)}
                   </td>
                   <td className={`${tdClass} whitespace-nowrap text-right`}>
