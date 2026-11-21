@@ -107,7 +107,7 @@ def create_clip(db: Session, data: ClipCreate) -> Clip:
     return clip
 
 
-def _block(db: Session, clip: Clip, event: str, message: str) -> None:
+def _block(db: Session, clip: Clip, event: str, message: str, target: ClipStatus) -> None:
     """Registra un warning (persistido) y lanza 409."""
     record_log(
         db,
@@ -117,14 +117,20 @@ def _block(db: Session, clip: Clip, event: str, message: str) -> None:
         message,
         "clip",
         clip.id,
-        {"from_status": clip.status.value, "to_status": ClipStatus.APPROVED.value},
+        {"from_status": clip.status.value, "to_status": target.value},
     )
     db.commit()
     raise ConflictError(message)
 
 
-def _ensure_can_approve(db: Session, clip: Clip, channel_id: uuid.UUID | None) -> None:
-    """Exige Rights verificado y vigente y, con canal, plataforma permitida."""
+def assert_clip_rights(
+    db: Session,
+    clip: Clip,
+    channel_id: uuid.UUID | None,
+    action: str,
+    target: ClipStatus,
+) -> None:
+    """Guardián duro: Rights verificado y vigente y, con canal, plataforma permitida (409)."""
     source = get_source(db, clip.source_id)
     authorized, reason = source_authorization(source)
     if not authorized:
@@ -132,7 +138,8 @@ def _ensure_can_approve(db: Session, clip: Clip, channel_id: uuid.UUID | None) -
             db,
             clip,
             "clip.rights_blocked",
-            f"Aprobación bloqueada por control de derechos: {reason}",
+            f"{action} bloqueada por control de derechos: {reason}",
+            target,
         )
     if channel_id is not None:
         channel = db.get(Channel, channel_id)
@@ -143,8 +150,24 @@ def _ensure_can_approve(db: Session, clip: Clip, channel_id: uuid.UUID | None) -
                     db,
                     clip,
                     "clip.platform_blocked",
-                    f"Aprobación bloqueada por control de derechos: {reason}",
+                    f"{action} bloqueada por control de derechos: {reason}",
+                    target,
                 )
+
+
+def _ensure_can_approve(db: Session, clip: Clip, channel_id: uuid.UUID | None) -> None:
+    assert_clip_rights(db, clip, channel_id, "Aprobación", ClipStatus.APPROVED)
+
+
+def resolve_clip_media(db: Session, clip_id: uuid.UUID):
+    """Ruta validada del MP4 renderizado; 404 si el clip aún no tiene video."""
+    clip = get_clip(db, clip_id)
+    if not clip.output_path:
+        raise NotFoundError("El clip aún no tiene un video renderizado")
+    path = storage.resolve_in_storage(clip.output_path)  # 422 si intenta salir de STORAGE_ROOT
+    if not path.is_file():
+        raise NotFoundError("El archivo de video del clip no existe en el almacenamiento")
+    return path
 
 
 def update_clip(db: Session, clip_id: uuid.UUID, data: ClipUpdate) -> Clip:

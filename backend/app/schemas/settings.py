@@ -40,6 +40,7 @@ class AppSettingsPublic(BaseModel):
     cors_origins: list[str]
     job_dispatcher_mode: str
     media_tools: dict[str, MediaToolStatus]
+    video_encoder: str
     whisper: WhisperPublic
     database: DatabasePublic
     redis: EndpointPublic

@@ -1,6 +1,7 @@
 import { Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import Channels from "./pages/Channels";
+import Clips from "./pages/Clips";
 import Jobs from "./pages/Jobs";
 import Overview from "./pages/Overview";
 import Settings from "./pages/Settings";
@@ -14,6 +15,7 @@ export default function App() {
         <Route index element={<Overview />} />
         <Route path="channels" element={<Channels />} />
         <Route path="sources" element={<Sources />} />
+        <Route path="clips" element={<Clips />} />
         <Route path="jobs" element={<Jobs />} />
         <Route path="settings" element={<Settings />} />
         <Route path="status" element={<SystemStatus />} />

@@ -84,6 +84,7 @@ def get_public_settings() -> AppSettingsPublic:
         database={"host": s.postgres_host, "port": s.postgres_port, "name": s.postgres_db},
         redis={"host": s.redis_host, "port": s.redis_port},
         media_tools=tools,
+        video_encoder=s.ffmpeg_video_encoder,
         whisper={
             "model": s.whisper_model,
             "device": s.whisper_device,

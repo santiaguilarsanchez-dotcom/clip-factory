@@ -300,3 +300,76 @@ export interface Health {
     storage: HealthCheck;
   };
 }
+
+// --- Transcripts ---
+export interface TranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface Transcript {
+  id: string;
+  source_id: string;
+  job_id: string | null;
+  language: string | null;
+  model_name: string;
+  full_text: string;
+  segments: TranscriptSegment[];
+  duration_seconds: number | null;
+  status: "pending" | "completed" | "failed";
+  is_demo: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+// --- Clips ---
+export type ClipStatus = "candidate" | "rendering" | "review" | "approved" | "rejected" | "error";
+
+export const CLIP_STATUSES: ClipStatus[] = [
+  "candidate",
+  "rendering",
+  "review",
+  "approved",
+  "rejected",
+  "error",
+];
+
+export interface Clip {
+  id: string;
+  channel_id: string | null;
+  source_id: string;
+  transcript_id: string | null;
+  job_id: string | null;
+  title: string;
+  start_sec: number;
+  end_sec: number;
+  editorial_score: number | null;
+  editorial_reason: string | null;
+  output_path: string | null;
+  subtitle_path: string | null;
+  aspect_ratio: string;
+  status: ClipStatus;
+  notes: string | null;
+  is_demo: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ClipCreate {
+  channel_id?: string | null;
+  source_id: string;
+  transcript_id?: string | null;
+  title: string;
+  start_sec: number;
+  end_sec: number;
+  editorial_reason?: string | null;
+}
+
+export interface ClipUpdate {
+  status?: ClipStatus;
+  title?: string;
+  start_sec?: number;
+  end_sec?: number;
+  notes?: string | null;
+}

@@ -3,6 +3,7 @@ import type { Tone } from "./components/ui";
 import { errorMessage } from "./api/client";
 import type {
   ChannelPlatform,
+  ClipStatus,
   ChannelStatus,
   JobStatus,
   LogLevel,
@@ -180,4 +181,28 @@ export function useDebounced<T>(value: T, delay = 300): T {
     return () => clearTimeout(timer);
   }, [value, delay]);
   return debounced;
+}
+
+export const CLIP_STATUS_LABEL: Record<ClipStatus, string> = {
+  candidate: "Candidato",
+  rendering: "Renderizando",
+  review: "En revisión",
+  approved: "Aprobado",
+  rejected: "Rechazado",
+  error: "Error",
+};
+
+export const CLIP_STATUS_TONE: Record<ClipStatus, Tone> = {
+  candidate: "neutral",
+  rendering: "blue",
+  review: "amber",
+  approved: "green",
+  rejected: "neutral",
+  error: "red",
+};
+
+export function fmtSeconds(value: number): string {
+  const minutes = Math.floor(value / 60);
+  const seconds = value - minutes * 60;
+  return `${minutes}:${seconds.toFixed(1).padStart(4, "0")}`;
 }

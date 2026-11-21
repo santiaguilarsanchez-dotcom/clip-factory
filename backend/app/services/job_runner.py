@@ -14,9 +14,19 @@ from contextlib import AbstractContextManager
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models import JobStatus, LogLevel, ProcessingJob, TranscriptStatus
+from app.models import (
+    Clip,
+    ClipStatus,
+    JobStatus,
+    LogLevel,
+    ProcessingJob,
+    Transcript,
+    TranscriptStatus,
+)
 from app.schemas.transcript import TranscriptCreate
 from app.services import (
+    clip_render_service,
+    clip_service,
     job_service,
     media_service,
     source_service,
@@ -33,7 +43,6 @@ COMPONENT = "job_runner"
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
 DEMO_PROGRESS_STEPS = (25, 60)
-NOT_IMPLEMENTED_MESSAGE = "Handler not implemented yet (scheduled for Stage 2.4)"
 
 
 def _failure_message(exc: Exception) -> str:
@@ -237,30 +246,126 @@ def execute_transcribe(session_factory: SessionFactory, job_id: uuid.UUID) -> No
             wav_path.unlink(missing_ok=True)
 
 
-def execute_not_implemented(
-    session_factory: SessionFactory, job_id: uuid.UUID, handler: str
-) -> None:
-    """Stub de handlers futuros: deja el trabajo en `error` con un mensaje claro."""
+def _mark_clip_error(session_factory: SessionFactory, clip_id: uuid.UUID, message: str) -> None:
     try:
         with session_factory() as db:
+            clip = db.get(Clip, clip_id)
+            if clip is None:
+                return
+            clip.status = ClipStatus.ERROR
             record_log(
                 db,
-                LogLevel.WARNING,
-                "job.handler_not_implemented",
+                LogLevel.ERROR,
+                "clip.render_failed",
                 COMPONENT,
-                f"{handler}: {NOT_IMPLEMENTED_MESSAGE}",
-                "processing_job",
-                job_id,
-                {"handler": handler},
+                message,
+                "clip",
+                clip_id,
             )
             db.commit()
-            if db.get(ProcessingJob, job_id) is None:
+    except Exception as inner:  # noqa: BLE001
+        logger.warning("clip error could not be recorded error_type=%s", type(inner).__name__)
+
+
+def execute_clip_render(session_factory: SessionFactory, job_id: uuid.UUID) -> None:
+    """Renderiza un clip 9:16 (FFmpeg) y lo deja en `review` (revisión humana obligatoria).
+
+    Progreso: 10 (en cola) → 30 (subtítulos listos) → 80 (video renderizado) → 100 (`review`).
+    Nunca aprueba ni publica: tanto el clip como el trabajo terminan en `review`.
+    """
+    clip_uuid: uuid.UUID | None = None
+    try:
+        with session_factory() as db:
+            job = db.get(ProcessingJob, job_id)
+            if job is None:
+                _skip(db, job_id, "Trabajo no encontrado; se omite el render")
                 return
+            if job.status != JobStatus.EDITING:
+                _skip(db, job_id, f"El trabajo está en '{job.status.value}'; se omite el render")
+                return
+            raw_clip_id = (job.input_payload or {}).get("clip_id")
             try:
-                job_service.transition_job(
-                    db, job_id, JobStatus.ERROR, error_message=NOT_IMPLEMENTED_MESSAGE
-                )
-            except AppError:
-                pass  # estado que no admite 'error': queda solo el log
+                clip_uuid = uuid.UUID(str(raw_clip_id))
+            except ValueError as exc:
+                raise BusinessValidationError("El trabajo no tiene un clip_id válido") from exc
+            clip = db.get(Clip, clip_uuid)
+            if clip is None:
+                raise BusinessValidationError("Clip no encontrado")
+
+            started = time.monotonic()
+            record_log(
+                db,
+                LogLevel.INFO,
+                "clip.render_started",
+                COMPONENT,
+                "Render de clip iniciado",
+                "clip",
+                clip.id,
+                {"job_id": str(job_id)},
+            )
+            db.commit()
+            # El permiso pudo cambiar mientras el trabajo esperaba en la cola.
+            clip_service.assert_clip_rights(db, clip, clip.channel_id, "Render", ClipStatus.REVIEW)
+
+            source = source_service.get_source(db, clip.source_id)
+            if not source.file_path:
+                raise BusinessValidationError("La fuente no tiene file_path")
+            if not storage.resolve_in_storage(source.file_path).is_file():
+                raise BusinessValidationError("El archivo de la fuente no existe en disco")
+
+            srt_text = None
+            if clip.transcript_id is not None:
+                transcript = db.get(Transcript, clip.transcript_id)
+                if transcript is not None:
+                    srt_text = clip_render_service.generate_clip_srt(
+                        transcript.segments, clip.start_sec, clip.end_sec
+                    )
+            job_service.set_progress(db, job_id, 30)
+
+            result = clip_render_service.render_clip_video(
+                str(clip.id),
+                str(job_id),
+                source.file_path,
+                clip.start_sec,
+                clip.end_sec,
+                srt_text or None,
+            )
+            job_service.set_progress(db, job_id, 80)
+
+            clip.output_path = result["output_rel_path"]
+            clip.subtitle_path = result["subtitle_rel_path"]
+            clip.status = ClipStatus.REVIEW
+            summary = {
+                "clip_id": str(clip.id),
+                "output_path": result["output_rel_path"],
+                "subtitle_path": result["subtitle_rel_path"],
+                "encoder_used": result["encoder_used"],
+                "file_size_bytes": result["file_size_bytes"],
+                "duration_seconds": result["duration_seconds"],
+                "has_audio": result["has_audio"],
+                "has_subtitles": result["has_subtitles"],
+            }
+            record_log(
+                db,
+                LogLevel.INFO,
+                "clip.render_completed",
+                COMPONENT,
+                "Clip renderizado; pendiente de revisión humana",
+                "clip",
+                clip.id,
+                {**summary, "elapsed_seconds": round(time.monotonic() - started, 2)},
+            )
+            db.commit()
+            job_service.transition_job(
+                db,
+                job_id,
+                JobStatus.REVIEW,
+                progress=100,
+                mark_completed=True,
+                output_payload=summary,
+            )
     except Exception as exc:  # noqa: BLE001
-        logger.warning("stub handler failed error_type=%s", type(exc).__name__)
+        logger.warning("clip render failed error_type=%s", type(exc).__name__)
+        _mark_failed(session_factory, job_id, exc)
+        if clip_uuid is not None:
+            _mark_clip_error(session_factory, clip_uuid, _failure_message(exc))

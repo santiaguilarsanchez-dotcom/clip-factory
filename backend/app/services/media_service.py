@@ -56,10 +56,13 @@ def _clean(text: str, limit: int = 300) -> str:
     return cleaned[-limit:]
 
 
-def _run(args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+def _run(
+    args: list[str], timeout: int, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(  # noqa: S603 - lista de argumentos, shell=False
             args,
+            cwd=cwd,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -212,3 +215,20 @@ def tools_status(force: bool = False) -> dict[str, dict[str, Any]]:
             _tool_cache[configured] = cached
         result[name] = cached[1]
     return result
+
+
+def require_ffmpeg() -> str:
+    """Ruta del binario ffmpeg configurado (503 si no está instalado)."""
+    return _require(get_settings().ffmpeg_bin, "ffmpeg", "FFMPEG_BIN")
+
+
+def run_tool(
+    args: list[str], timeout: int, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Ejecuta una herramienta con lista de argumentos y shell=False (uso interno de servicios)."""
+    return _run(args, timeout, cwd)
+
+
+def clean_output(text: str) -> str:
+    """Resume la salida de una herramienta sin exponer rutas absolutas del sistema."""
+    return _clean(text)

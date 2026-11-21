@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     whisper_compute_type: Literal["auto", "float16", "int8_float16", "int8", "float32"] = "auto"
     ffmpeg_bin: str = Field("ffmpeg", min_length=1, max_length=500)
     ffprobe_bin: str = Field("ffprobe", min_length=1, max_length=500)
+    # auto: intenta h264_nvenc (GPU NVIDIA) y cae a libx264 (CPU) si falla.
+    ffmpeg_video_encoder: Literal["auto", "h264_nvenc", "libx264"] = "auto"
 
     @field_validator("api_host")
     @classmethod

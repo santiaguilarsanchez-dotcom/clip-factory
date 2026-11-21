@@ -32,6 +32,7 @@ SessionFactory = Callable[[], AbstractContextManager[Session]]
 
 DEMO_TASK = "run_demo_simulation"
 TRANSCRIBE_TASK = "run_transcribe_job"
+CLIP_RENDER_TASK = "run_clip_render_job"
 ARQ_JOB_ID_PREFIX = "clip-factory:"
 
 
@@ -72,6 +73,8 @@ class BackgroundTaskJobDispatcher(JobDispatcher):
             )
         elif task == TRANSCRIBE_TASK:
             background_tasks.add_task(job_runner.execute_transcribe, self._session_factory, job_id)
+        elif task == CLIP_RENDER_TASK:
+            background_tasks.add_task(job_runner.execute_clip_render, self._session_factory, job_id)
         else:
             raise ServiceUnavailableError(f"El modo 'background' no soporta la tarea '{task}'")
 

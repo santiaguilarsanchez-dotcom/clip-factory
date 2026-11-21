@@ -50,12 +50,9 @@ async def run_transcribe_job(ctx: dict[str, Any], job_id: str) -> None:
 
 
 async def run_clip_render_job(ctx: dict[str, Any], job_id: str) -> None:
-    """Stub: el render de clips llega en la Etapa 2.4."""
+    """Renderiza un clip 9:16 con FFmpeg (NVENC o x264) y lo deja en `review`."""
     await asyncio.to_thread(
-        job_runner.execute_not_implemented,
-        _session_factory(ctx),
-        uuid.UUID(job_id),
-        "run_clip_render_job",
+        job_runner.execute_clip_render, _session_factory(ctx), uuid.UUID(job_id)
     )
 
 

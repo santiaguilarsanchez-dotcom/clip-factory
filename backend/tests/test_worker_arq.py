@@ -21,10 +21,8 @@ from app.services.job_dispatcher import (
     arq_job_id,
     get_job_dispatcher,
 )
-from app.services.job_runner import NOT_IMPLEMENTED_MESSAGE
 from app.worker import (
     WorkerSettings,
-    run_clip_render_job,
     run_demo_simulation,
 )
 
@@ -105,35 +103,6 @@ def test_demo_simulation_skips_missing_or_finished_jobs(client, ctx):
     asyncio.run(run_demo_simulation(ctx, job["id"]))
     assert get(client, job["id"])["status"] == "rejected"
     assert "job.run_skipped" in events(client, job["id"], level="warning")
-
-
-# --- stubs --------------------------------------------------------------------------------
-@pytest.mark.parametrize(
-    ("handler", "name"),
-    [(run_clip_render_job, "run_clip_render_job")],
-)
-def test_future_handlers_fail_in_a_controlled_way(client, ctx, handler, name):
-    job = make_job(client)
-    asyncio.run(handler(ctx, job["id"]))
-    stored = get(client, job["id"])
-    assert stored["status"] == "error"
-    assert stored["error_message"] == NOT_IMPLEMENTED_MESSAGE
-    assert "Stage 2.4" in stored["error_message"]
-    logs = client.get(f"{API}/logs", params={"entity_id": job["id"], "level": "warning"}).json()
-    assert [log["event"] for log in logs] == ["job.handler_not_implemented"]
-    assert logs[0]["metadata_json"] == {"handler": name}
-
-
-def test_future_handler_leaves_terminal_jobs_untouched(client, ctx):
-    job = make_job(client)
-    assert set_status(client, job["id"], "rejected").status_code == 200
-    asyncio.run(run_clip_render_job(ctx, job["id"]))
-    assert get(client, job["id"])["status"] == "rejected"
-    assert "job.handler_not_implemented" in events(client, job["id"], level="warning")
-
-
-def test_future_handler_ignores_unknown_job(client, ctx):
-    asyncio.run(run_clip_render_job(ctx, str(uuid.uuid4())))  # no lanza
 
 
 # --- configuración del worker --------------------------------------------------------------
@@ -231,9 +200,7 @@ def test_dispatcher_factory_follows_mode(monkeypatch, mode, expected):
 
 def test_background_dispatcher_rejects_unsupported_tasks():
     with pytest.raises(ServiceUnavailableError):
-        BackgroundTaskJobDispatcher().dispatch(
-            uuid.uuid4(), BackgroundTasks(), "run_clip_render_job"
-        )
+        BackgroundTaskJobDispatcher().dispatch(uuid.uuid4(), BackgroundTasks(), "run_otra_tarea")
 
 
 def test_settings_validate_dispatcher_mode_and_local_redis():
