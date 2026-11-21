@@ -45,13 +45,8 @@ async def run_demo_simulation(ctx: dict[str, Any], job_id: str) -> None:
 
 
 async def run_transcribe_job(ctx: dict[str, Any], job_id: str) -> None:
-    """Stub: la transcripción llega en la Etapa 2.3."""
-    await asyncio.to_thread(
-        job_runner.execute_not_implemented,
-        _session_factory(ctx),
-        uuid.UUID(job_id),
-        "run_transcribe_job",
-    )
+    """Extrae audio con ffmpeg, transcribe con faster-whisper y guarda el Transcript."""
+    await asyncio.to_thread(job_runner.execute_transcribe, _session_factory(ctx), uuid.UUID(job_id))
 
 
 async def run_clip_render_job(ctx: dict[str, Any], job_id: str) -> None:

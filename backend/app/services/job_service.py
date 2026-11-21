@@ -1,7 +1,7 @@
 """Servicio de trabajos: CRUD, máquina de estados, control de derechos y bloqueo de Fase 1."""
 
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import BackgroundTasks
 from sqlalchemy import select
@@ -134,6 +134,34 @@ def _block(
     raise ConflictError(message)
 
 
+def assert_job_rights(db: Session, job: ProcessingJob, target: JobStatus) -> None:
+    """Guardián de derechos y plataforma de un trabajo con fuente; 409 + warning si falla."""
+    if job.source_id is None:
+        return
+    source = db.get(Source, job.source_id, options=[selectinload(Source.rights)])
+    authorized, reason = source_authorization(source) if source else (False, "La fuente no existe")
+    if not authorized:
+        _block(
+            db,
+            job,
+            "job.rights_blocked",
+            f"Transición a '{target.value}' bloqueada por control de derechos: {reason}",
+            target,
+        )
+    if job.channel_id is not None and source is not None:
+        channel = db.get(Channel, job.channel_id)
+        if channel is not None:
+            allowed, reason = check_platform_allowed(source.rights, channel.platform)
+            if not allowed:
+                _block(
+                    db,
+                    job,
+                    "job.platform_blocked",
+                    f"Transición a '{target.value}' bloqueada por control de derechos: {reason}",
+                    target,
+                )
+
+
 def transition_job(
     db: Session,
     job_id: uuid.UUID,
@@ -142,6 +170,7 @@ def transition_job(
     progress: int | None = None,
     error_message: str | None = None,
     mark_completed: bool = False,
+    output_payload: dict[str, Any] | None = None,
 ) -> ProcessingJob:
     """`mark_completed` fija `completed_at` al cerrar una ejecución (estado no terminal)."""
     job = get_job(db, job_id)
@@ -162,37 +191,15 @@ def transition_job(
     if progress is not None and not 0 <= progress <= 100:
         raise BusinessValidationError("progress debe estar entre 0 y 100")
 
-    if target in RIGHTS_GUARDED_STATUSES and job.source_id is not None:
-        source = db.get(Source, job.source_id, options=[selectinload(Source.rights)])
-        authorized, reason = (
-            source_authorization(source) if source else (False, "La fuente no existe")
-        )
-        if not authorized:
-            _block(
-                db,
-                job,
-                "job.rights_blocked",
-                f"Transición a '{target.value}' bloqueada por control de derechos: {reason}",
-                target,
-            )
-        if job.channel_id is not None and source is not None:
-            channel = db.get(Channel, job.channel_id)
-            if channel is not None:
-                allowed, reason = check_platform_allowed(source.rights, channel.platform)
-                if not allowed:
-                    _block(
-                        db,
-                        job,
-                        "job.platform_blocked",
-                        f"Transición a '{target.value}' bloqueada por control de derechos: "
-                        f"{reason}",
-                        target,
-                    )
+    if target in RIGHTS_GUARDED_STATUSES:
+        assert_job_rights(db, job, target)
 
     now = utcnow()
     job.status = target
     if progress is not None:
         job.progress = progress
+    if output_payload is not None:
+        job.output_payload = output_payload
     if target == JobStatus.ANALYZING and job.started_at is None:
         job.started_at = now
     job.completed_at = now if (target in TERMINAL_STATUSES or mark_completed) else None

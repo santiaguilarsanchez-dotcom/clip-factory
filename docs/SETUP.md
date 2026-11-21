@@ -28,6 +28,15 @@ El backend falla al arrancar si faltan `POSTGRES_DB`, `POSTGRES_USER` o `POSTGRE
 
 Si actualizas desde una versión anterior, añade `JOB_DISPATCHER_MODE=arq` a tu `.env` (si falta, el valor por defecto también es `arq`).
 
+Transcripción local y herramientas de medios (todas opcionales; los valores por defecto son los de `.env.example`):
+
+| Variable | Valores | Para qué sirve |
+| --- | --- | --- |
+| `WHISPER_MODEL` | `tiny`, `base`, `small` (por defecto), `medium`, `large-v3`… | Modelo de faster-whisper. Se descarga la primera vez a la caché de Hugging Face del usuario. |
+| `WHISPER_DEVICE` | `auto` (por defecto), `cuda`, `cpu` | `auto` intenta la GPU NVIDIA y cae a CPU si CUDA no está disponible. |
+| `WHISPER_COMPUTE_TYPE` | `auto` (por defecto), `float16`, `int8_float16`, `int8`, `float32` | `auto` usa `float16` en CUDA e `int8` en CPU. |
+| `FFMPEG_BIN` / `FFPROBE_BIN` | `ffmpeg` / `ffprobe` (por defecto) | Nombre o ruta completa de los binarios si no están en el `PATH`. |
+
 Opcional para el dashboard: `dashboard/.env.example` define `VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1` (también es el valor por defecto). Cópialo a `dashboard/.env` solo si necesitas otra URL.
 
 ## 2. Infraestructura local (PostgreSQL 16 y Redis 7)
@@ -69,7 +78,7 @@ python -m venv .venv
 ```
 
 ```powershell
-.\.venv\Scripts\python -m pip install -e ".[dev]"
+.\.venv\Scripts\python -m pip install -e ".[dev,cuda]"
 ```
 
 Migraciones (crean las 5 tablas desde una base vacía):
@@ -105,7 +114,41 @@ Debe mostrar `Starting worker for 3 functions: run_demo_simulation, run_transcri
 - Si no hay worker, los trabajos simulados quedan en `analyzing`; los trabajos encolados se conservan en Redis y se procesan en cuanto el worker arranca.
 - Configuración: `max_jobs=2`, `job_timeout=1800` s, `max_tries=2`. Solo se conecta a Redis en `127.0.0.1`.
 - Para probar: crea un trabajo con una fuente con permiso vigente y pulsa **Simular** en `/jobs`; debe pasar por `analyzing` (10 → 25 → 60 %) hasta `candidate` (100 %).
-- Los handlers `run_transcribe_job` y `run_clip_render_job` son stubs: dejan el trabajo en `error` con `Handler not implemented yet (scheduled for Stage 2.3/2.4)`.
+- `run_transcribe_job` es real (ver *FFmpeg y transcripción local con Whisper*). `run_clip_render_job` sigue siendo un stub: deja el trabajo en `error` con `Handler not implemented yet (scheduled for Stage 2.4)`.
+
+### FFmpeg y transcripción local con Whisper
+
+La transcripción extrae el audio con **FFmpeg** y transcribe con **faster-whisper**, todo en tu equipo.
+
+**1. Instalar FFmpeg** (una vez; sin permisos de administrador):
+
+```powershell
+winget install --id Gyan.FFmpeg -e --scope user
+```
+
+Abre una terminal **nueva** (el `PATH` se actualiza al abrirla) y comprueba:
+
+```powershell
+ffmpeg -version
+```
+
+```powershell
+ffprobe -version
+```
+
+Si prefieres no tocar el `PATH`, pon la ruta completa en `FFMPEG_BIN` y `FFPROBE_BIN` del `.env`. En `/settings` (y en `/api/v1/health`, campo informativo `tools`) verás si se detectan.
+
+**2. GPU NVIDIA (opcional).** El extra `cuda` (`pip install -e ".[dev,cuda]"`, ya incluido arriba) instala `nvidia-cublas-cu12` y `nvidia-cudnn-cu12`, que traen las DLL de CUDA como paquetes de Python: **no hace falta instalar el CUDA Toolkit**, solo el controlador de NVIDIA. En Windows, el backend registra esas carpetas automáticamente antes de cargar el modelo. Con `WHISPER_DEVICE=auto`, si no hay GPU o CUDA falla, usa CPU (`int8`) sin errores.
+
+**3. Primera ejecución.** El modelo se descarga una vez (`tiny` ≈ 75 MB, `small` ≈ 480 MB) a `%USERPROFILE%\.cache\huggingface`. Hace falta conexión a internet solo esa vez.
+
+**4. Usarlo.** La fuente debe tener `file_path` (relativo a `storage/`, p. ej. `incoming/entrevista.mp4`) y un archivo existente, y un `Rights` verificado y vigente. Con la API, el worker y Redis en marcha:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/sources/<SOURCE_ID>/transcribe -ContentType 'application/json' -Body '{"language":"es"}'
+```
+
+Sustituye `<SOURCE_ID>`. El cuerpo es opcional (`channel_id`, `language`, `priority`). Responde `202` con el trabajo; el worker lo lleva por `analyzing` (10 → 30 → 75 %) hasta `candidate` (100 %) y guarda el `Transcript` (`GET /api/v1/transcripts?source_id=...`). Con `channel_id` también se valida que la plataforma del canal esté permitida. El audio temporal (`storage/processing/<job_id>.wav`) se borra siempre. Errores: `422` si falta `file_path` o el archivo; `409` si no hay permiso válido o la plataforma no está permitida.
 
 ### Pruebas y calidad del backend
 
@@ -263,6 +306,14 @@ PostgreSQL fija la contraseña al crear el volumen por primera vez. Si cambias `
 - **Se queda en `analyzing`:** el modo es `arq` y el worker no está en marcha. Arráncalo (sección 3); el trabajo encolado se procesa en cuanto conecta.
 - **`503 Service Unavailable` al simular:** la API no pudo encolar porque Redis no responde (suele ser Docker apagado). El trabajo queda en `error`; arranca los contenedores y repítelo pasándolo de `error` a `received` en `/jobs`.
 - **Para ejecutar sin worker**, pon `JOB_DISPATCHER_MODE=background` en `.env` y reinicia la API.
+
+### La transcripción falla: FFmpeg, CUDA o modelo
+
+- **`ffmpeg no está instalado o no se encuentra en el PATH`:** instálalo (sección de FFmpeg) y **reinicia el worker desde una terminal nueva**: un proceso ya abierto conserva el `PATH` antiguo. O fija `FFMPEG_BIN`/`FFPROBE_BIN` con la ruta completa.
+- **Usa CPU aunque tienes GPU:** comprueba que instalaste el extra `cuda` y que `nvidia-smi` funciona. Ejecuta la transcripción y revisa en el log del worker la línea `transcription attempt failed device=cuda`. Con `WHISPER_DEVICE=cuda` (en vez de `auto`) el error de CUDA se muestra en lugar de caer a CPU.
+- **`No se detectó voz en el audio`:** el archivo no tiene voz (o está en silencio); el trabajo queda en `error`.
+- **Descarga del modelo lenta o aviso de *symlinks*:** es normal la primera vez; el aviso de Hugging Face sobre enlaces simbólicos en Windows es inofensivo (el backend ya lo silencia).
+- **VRAM:** `large-v3` necesita más memoria de la que suele haber en GPUs de 8 GB; usa `small` o `medium`.
 
 ### Mensajes `Logging error` o caracteres `?` en el worker
 

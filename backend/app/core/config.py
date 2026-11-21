@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     # "arq": cola real sobre Redis (requiere el worker). "background": BackgroundTasks de FastAPI.
     job_dispatcher_mode: Literal["arq", "background"] = "arq"
 
+    # Transcripción local (faster-whisper) y herramientas de medios.
+    whisper_model: str = Field("small", min_length=1, max_length=200)
+    whisper_device: Literal["auto", "cuda", "cpu"] = "auto"
+    whisper_compute_type: Literal["auto", "float16", "int8_float16", "int8", "float32"] = "auto"
+    ffmpeg_bin: str = Field("ffmpeg", min_length=1, max_length=500)
+    ffprobe_bin: str = Field("ffprobe", min_length=1, max_length=500)
+
     @field_validator("api_host")
     @classmethod
     def _api_host_local_only(cls, value: str) -> str:

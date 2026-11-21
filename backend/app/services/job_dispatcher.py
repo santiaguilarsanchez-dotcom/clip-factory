@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
 DEMO_TASK = "run_demo_simulation"
+TRANSCRIBE_TASK = "run_transcribe_job"
 ARQ_JOB_ID_PREFIX = "clip-factory:"
 
 
@@ -65,11 +66,14 @@ class BackgroundTaskJobDispatcher(JobDispatcher):
         background_tasks: BackgroundTasks,
         task: str = DEMO_TASK,
     ) -> None:
-        if task != DEMO_TASK:
+        if task == DEMO_TASK:
+            background_tasks.add_task(
+                job_runner.execute_demo_simulation, self._session_factory, job_id, self._step_delay
+            )
+        elif task == TRANSCRIBE_TASK:
+            background_tasks.add_task(job_runner.execute_transcribe, self._session_factory, job_id)
+        else:
             raise ServiceUnavailableError(f"El modo 'background' no soporta la tarea '{task}'")
-        background_tasks.add_task(
-            job_runner.execute_demo_simulation, self._session_factory, job_id, self._step_delay
-        )
 
 
 def _run_sync(coro: Coroutine[Any, Any, Any]) -> Any:

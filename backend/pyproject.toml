@@ -16,9 +16,16 @@ dependencies = [
     "pydantic-settings",
     "redis",
     "arq",
+    "faster-whisper",
+    "numpy",
 ]
 
 [project.optional-dependencies]
+# Runtime CUDA para CTranslate2 sin instalar el CUDA Toolkit: pip install -e ".[cuda]"
+cuda = [
+    "nvidia-cublas-cu12; sys_platform == 'win32'",
+    "nvidia-cudnn-cu12; sys_platform == 'win32'",
+]
 dev = [
     "pytest",
     "httpx",

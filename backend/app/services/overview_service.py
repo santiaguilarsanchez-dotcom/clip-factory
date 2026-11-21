@@ -19,7 +19,7 @@ from app.models import (
 )
 from app.schemas.overview import ChannelCounts, HealthSummary, OverviewResponse
 from app.schemas.settings import AppSettingsPublic
-from app.services import storage
+from app.services import media_service, storage, transcription_service
 from app.services.health_service import overall_status, run_health_checks
 
 
@@ -72,6 +72,7 @@ def list_logs(
 
 def get_public_settings() -> AppSettingsPublic:
     s = get_settings()
+    tools = media_service.tools_status()
     return AppSettingsPublic(
         app_name=s.app_name,
         app_env=s.app_env,
@@ -82,11 +83,31 @@ def get_public_settings() -> AppSettingsPublic:
         job_dispatcher_mode=s.job_dispatcher_mode,
         database={"host": s.postgres_host, "port": s.postgres_port, "name": s.postgres_db},
         redis={"host": s.redis_host, "port": s.redis_port},
+        media_tools=tools,
+        whisper={
+            "model": s.whisper_model,
+            "device": s.whisper_device,
+            "compute_type": s.whisper_compute_type,
+            "cuda_runtime_installed": transcription_service.cuda_runtime_installed(),
+        },
         storage=storage.storage_summary(),
         integrations={
             "mcp": {"status": "planned", "detail": "Integración MCP prevista; no implementada"},
-            "ffmpeg": {"status": "not_configured", "detail": "Previsto para fases futuras"},
-            "whisper": {"status": "not_configured", "detail": "Previsto para fases futuras"},
+            "ffmpeg": {
+                "status": "available" if tools["ffmpeg"]["available"] else "not_found",
+                "detail": (
+                    tools["ffmpeg"]["version"] or "FFmpeg disponible"
+                    if tools["ffmpeg"]["available"]
+                    else "FFmpeg no está instalado o no está en el PATH (ver docs/SETUP.md)"
+                ),
+            },
+            "whisper": {
+                "status": "configured",
+                "detail": (
+                    f"faster-whisper local: modelo {s.whisper_model}, "
+                    f"dispositivo {s.whisper_device}"
+                ),
+            },
             "n8n": {"status": "not_configured", "detail": "Previsto para fases futuras"},
             "publishing": {
                 "status": "disabled",

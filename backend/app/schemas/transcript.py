@@ -34,6 +34,16 @@ class TranscriptCreate(BaseModel):
     is_demo: bool = False
 
 
+class TranscribeRequest(BaseModel):
+    """Cuerpo opcional de POST /sources/{id}/transcribe."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    channel_id: uuid.UUID | None = None
+    language: str | None = Field(default=None, min_length=2, max_length=16)
+    priority: int = Field(default=5, ge=1, le=10)
+
+
 class TranscriptRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
