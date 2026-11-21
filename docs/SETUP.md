@@ -37,6 +37,56 @@ docker compose --env-file .env -f infrastructure/docker-compose.yml down
 
 Los datos persisten en los volúmenes nombrados `clip_factory_pgdata` y `clip_factory_redisdata`. **No** uses `-v` salvo que quieras borrarlos.
 
-## Backend y dashboard
+## Backend (FastAPI)
 
-> Las instrucciones de arranque del backend y el dashboard se completarán en las **Etapas 4 y 5**.
+Ejecuta desde `backend/` (con la infraestructura levantada y `.env` creado).
+
+### Entorno e instalación
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -e ".[dev]"
+```
+
+### Migraciones
+
+```powershell
+.\.venv\Scripts\alembic upgrade head
+```
+
+### Datos semilla demo (idempotente)
+
+Crea 3 canales, 2 acuerdos de derechos (uno vigente y uno vencido), 3 fuentes y 3 trabajos, todos con `is_demo=True` y prefijo `[DEMO]`. Se puede repetir sin duplicar datos.
+
+```powershell
+.\.venv\Scripts\python -m app.seed
+```
+
+### Arranque de la API
+
+```powershell
+.\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Documentación interactiva en <http://127.0.0.1:8000/docs> y salud en <http://127.0.0.1:8000/api/v1/health>.
+
+### Pruebas y calidad
+
+Las pruebas usan PostgreSQL y Redis locales; cada prueba corre en una transacción que se revierte, por lo que no ensucian la base de desarrollo.
+
+```powershell
+.\.venv\Scripts\python -m pytest
+```
+
+```powershell
+.\.venv\Scripts\ruff check .
+```
+
+### Reglas de la Fase 1
+
+- La publicación real está deshabilitada: pasar un trabajo a `published` devuelve `409 Conflict`.
+- Un trabajo ligado a una fuente sin `Rights` verificado y vigente no puede pasar a `analyzing`, `editing`, `approved` ni `scheduled` (`409 Conflict` y `warning` en `system_logs`).
+
+## Dashboard
+
+> Las instrucciones de arranque del dashboard se completarán en la **Etapa 5**.
