@@ -43,7 +43,7 @@ def test_phase1_end_to_end_flow(client):
     ]
 
     # c) dos Rights: uno verificado vigente y uno vencido
-    valid_rights = make_rights(client, holder_name=f"Vigente {tag}")
+    valid_rights = make_rights(client, holder_name=f"Vigente {tag}", allowed_platforms=["tiktok"])
     expired_rights = make_rights(
         client,
         holder_name=f"Vencido {tag}",

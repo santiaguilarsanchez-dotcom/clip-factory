@@ -43,6 +43,30 @@ def is_rights_valid(rights: _RightsLike | None, now: datetime | None = None) -> 
     return True, "Permiso verificado y vigente"
 
 
+def check_platform_allowed(rights: Any, platform: Any) -> tuple[bool, str]:
+    """Comprueba que la plataforma esté en `allowed_platforms` (lista vacía = sin restricción)."""
+    allowed = list(getattr(rights, "allowed_platforms", None) or [])
+    if not allowed:
+        return True, "El permiso no restringe plataformas"
+    name = getattr(platform, "value", platform)
+    if name in allowed:
+        return True, "Plataforma permitida por el permiso"
+    return False, (
+        f"La plataforma '{name}' no está permitida por el acuerdo de derechos "
+        f"(permitidas: {', '.join(sorted(map(str, allowed)))})"
+    )
+
+
+def validate_rights_for_channel(
+    rights: _RightsLike | None, platform: Any, now: datetime | None = None
+) -> tuple[bool, str]:
+    """Estado verificado + vigencia (`is_rights_valid`) y plataforma del canal permitida."""
+    valid, reason = is_rights_valid(rights, now)
+    if not valid:
+        return False, reason
+    return check_platform_allowed(rights, platform)
+
+
 def get_rights(db: Session, rights_id: uuid.UUID) -> Rights:
     rights = db.get(Rights, rights_id)
     if rights is None:

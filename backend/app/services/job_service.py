@@ -19,6 +19,7 @@ from app.schemas.job import JobCreate
 from app.services.audit import record_log
 from app.services.common import utcnow
 from app.services.errors import BusinessValidationError, ConflictError, NotFoundError
+from app.services.rights_service import check_platform_allowed
 from app.services.source_service import source_authorization
 
 if TYPE_CHECKING:
@@ -167,6 +168,19 @@ def transition_job(
                 f"Transición a '{target.value}' bloqueada por control de derechos: {reason}",
                 target,
             )
+        if job.channel_id is not None and source is not None:
+            channel = db.get(Channel, job.channel_id)
+            if channel is not None:
+                allowed, reason = check_platform_allowed(source.rights, channel.platform)
+                if not allowed:
+                    _block(
+                        db,
+                        job,
+                        "job.platform_blocked",
+                        f"Transición a '{target.value}' bloqueada por control de derechos: "
+                        f"{reason}",
+                        target,
+                    )
 
     now = utcnow()
     job.status = target
