@@ -1,6 +1,6 @@
 # Arquitectura – CLIP FACTORY (Fase 1 – `v0.1.0` + Fase 2 en curso)
 
-Este documento describe lo que **realmente está construido**: la base `v0.1.0` (Fase 1) y las etapas de la Fase 2 ya integradas (2.1: transcripciones y clips; 2.2: worker ARQ sobre Redis), sus decisiones, sus límites conocidos y los puntos donde se conectará el resto de la Fase 2.
+Este documento describe lo que **realmente está construido**: la base `v0.1.0` (Fase 1) y las etapas de la Fase 2 ya integradas (2.1: transcripciones y clips; 2.2: worker ARQ sobre Redis; 2.3: transcripción local con faster-whisper; 2.4: Clip Engine con FFmpeg/NVENC), sus decisiones, sus límites conocidos y los puntos donde se conectará el resto de la Fase 2.
 
 ## 1. Visión general
 
@@ -32,6 +32,7 @@ Backend, worker y dashboard corren **nativos en Windows 11**; solo PostgreSQL y 
 | API | Python 3.12, FastAPI, Pydantic v2, pydantic-settings |
 | Datos | SQLAlchemy 2.0, psycopg 3, Alembic, PostgreSQL 16 |
 | Cola de trabajos | ARQ 0.28 sobre Redis 7 (también usado por el health check). ARQ exige `redis-py` 5.x |
+| Medios e IA local | FFmpeg/ffprobe (ejecutados con `shell=False`), faster-whisper (CTranslate2) con CUDA mediante las ruedas `nvidia-cublas-cu12`/`nvidia-cudnn-cu12` (sin CUDA Toolkit), NVENC (`h264_nvenc`) con respaldo a `libx264` |
 | Dashboard | React 19, TypeScript, Vite, Tailwind CSS 4, react-router-dom, lucide-react |
 | Calidad | pytest, httpx, ruff, `tsc --noEmit` |
 | Infraestructura | Docker Compose (solo PostgreSQL y Redis) |
@@ -53,7 +54,7 @@ Backend, worker y dashboard corren **nativos en Windows 11**; solo PostgreSQL y 
   - `POST /jobs/{id}/simulate` valida **de forma síncrona** el estado y el guardián de derechos/plataforma (`received → analyzing`) *antes* de encolar, de modo que cualquier `409` responde al instante y nada incorrecto llega a la cola.
   - `ArqJobDispatcher` encola con `_job_id="clip-factory:{job_id}"`, lo que evita ejecuciones concurrentes duplicadas del mismo trabajo. Abre un pool por encolado (no queda ligado a un bucle de eventos cerrado). Si Redis no responde registra `job.enqueue_failed` (nivel `error`), devuelve `503 Service Unavailable` y deja el trabajo en `error` para que pueda reintentarse, en vez de atascado en `analyzing`.
   - El worker usa `max_jobs=2` (cargas locales de video/GPU sin saturar VRAM), `job_timeout=1800` s, `max_tries=2` y `keep_result=0` (si ARQ conservara el resultado rechazaría re-encolar el mismo `_job_id` durante una hora). Solo se conecta a Redis local.
-  - Los handlers (`run_demo_simulation`, `run_transcribe_job`, `run_clip_render_job`) delegan en `services/job_runner.py`, que abre su **propia sesión** de PostgreSQL, registra inicio/fin/error en `system_logs` y nunca propaga excepciones. La simulación avanza 25 → 60 → 100 y deja el trabajo en `candidate`; no llama a FFmpeg, Whisper ni a servicios externos. Los stubs de transcripción y render dejan el trabajo en `error` con el mensaje `Handler not implemented yet (scheduled for Stage 2.3/2.4)`.
+  - Los handlers (`run_demo_simulation`, `run_transcribe_job`, `run_clip_render_job`) delegan en `services/job_runner.py`, que abre su **propia sesión** de PostgreSQL, registra inicio/fin/error en `system_logs` y nunca propaga excepciones. La simulación avanza 25 → 60 → 100 y deja el trabajo en `candidate` sin llamar a servicios externos. `run_transcribe_job` (etapa 2.3) y `run_clip_render_job` (etapa 2.4) son reales y están descritos en la sección 5. Si un trabajo no está en el estado esperado (o no existe), el runner lo omite con un `warning` en vez de fallar.
   - Los trabajos encolados mientras el worker está apagado quedan en Redis y se procesan al arrancarlo.
 - **Consecuencias:** cambiar de ejecutor no afecta a `job_service`. Con `arq`, sin worker en marcha los trabajos simulados se quedan en `analyzing`.
 
@@ -137,6 +138,27 @@ Pasar un trabajo a `published` devuelve siempre `409 Conflict` (se comprueba ant
 
 `resolve_in_storage` resuelve con `Path.resolve()` y exige que el resultado quede estrictamente dentro de `STORAGE_ROOT`; rechaza rutas vacías, caracteres inválidos (`< > " | ? * :` en rutas relativas, NUL), `..` que escape y rutas absolutas externas. Calcula SHA-256 y tamaño por lectura en bloques, **sin copiar** el archivo, y detecta duplicados por checksum entre fuentes no archivadas.
 
+### Transcripción local (etapa 2.3)
+
+`POST /api/v1/sources/{id}/transcribe` valida de forma síncrona que la fuente tenga `file_path` con un archivo existente dentro de `STORAGE_ROOT` (`422`) y aplica el guardián de derechos (y de plataforma si hay `channel_id`, `409`). Crea un trabajo `transcribe` ya en `analyzing` y lo encola. El worker (`job_runner.execute_transcribe`) revalida los derechos al ejecutar y:
+
+1. extrae el audio con `media_service.extract_audio_wav` (`ffmpeg -vn -ac 1 -ar 16000 -c:a pcm_s16le`) a `storage/processing/{job_id}.wav` (progreso 30);
+2. transcribe con `transcription_service.transcribe_audio` (progreso 75). Con `WHISPER_DEVICE=auto` intenta CUDA (`float16`) y cae a CPU (`int8`) si falla; en Windows registra las carpetas `bin/` de las ruedas `nvidia-*` con `os.add_dll_directory`. El WAV se lee con `wave`/numpy y se pasa como arreglo, para no depender de la versión de PyAV;
+3. guarda el `Transcript` y deja el trabajo en `candidate` (100 %) con `output_payload` (`transcript_id`, `device_used`, `language`, `segments_count`…). El WAV temporal se borra siempre (`finally`). Un audio sin voz deja el trabajo en `error`.
+
+Un candado serializa las transcripciones dentro de cada proceso para no saturar la VRAM (8 GB en la RTX 4060).
+
+### Clip Engine (etapa 2.4)
+
+`POST /api/v1/clips/{id}/render` valida el clip, que la fuente tenga archivo (`422`) y el guardián de derechos y plataforma (`409`); crea un trabajo `clip_render` en `editing`, pone el clip en `rendering` y encola. Solo se re-renderizan clips en `candidate`, `review`, `rejected` o `error`. El worker (`job_runner.execute_clip_render`) revalida derechos al ejecutar y:
+
+1. genera el `.srt` con `generate_clip_srt` (función pura: filtra los segmentos que se solapan con el clip, resta `start_sec` y recorta a la duración) o lo omite si no hay transcripción o segmentos en el rango (progreso 30);
+2. renderiza con `clip_render_service.render_clip_video` (progreso 80): `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920`, subtítulos quemados, `loudnorm=I=-14:TP=-1.5:LRA=11` y AAC 192 kbit/s a 48 kHz, MP4 con `+faststart`. Escribe en `storage/processing/{job_id}.mp4` y lo mueve de forma atómica a `storage/completed/{clip_id}.mp4`; el temporal se borra siempre. FFmpeg corre con `cwd=STORAGE_ROOT` y rutas **relativas con `/`**, lo que evita el problema de las rutas con unidad (`C:`) dentro del filtro `subtitles` en Windows;
+3. codifica según `FFMPEG_VIDEO_ENCODER` (`auto`: NVENC y, si falla, `libx264 -preset fast -crf 20`);
+4. deja el clip **y** el trabajo en `review` (100 %). **Nunca** pasa a `approved` ni `published`: la aprobación es humana (`PATCH /clips/{id}`) y vuelve a exigir permiso válido y plataforma permitida.
+
+Si algo falla, el trabajo y el clip quedan en `error` con un mensaje sin rutas del sistema. `GET /api/v1/clips/{id}/media` sirve el MP4 (`FileResponse`, con `Range`) tras validar `output_path` con `storage.py`; responde `404` si aún no hay video.
+
 ## 6. Seguridad y cumplimiento en v0.1
 
 - **Red:** todo ligado a `127.0.0.1` (API, Vite, PostgreSQL y Redis en Docker). La API no se puede configurar para escuchar fuera de loopback.
@@ -144,28 +166,31 @@ Pasar un trabajo a `published` devuelve siempre `409 Conflict` (se comprueba ant
 - **Secretos:** ningún secreto real en el repositorio; `.env` está ignorado por Git y `.env.example` solo trae marcadores. `/api/v1/settings` y las respuestas de la API nunca incluyen contraseñas ni rutas absolutas del sistema.
 - **Auditoría:** `record_log` sustituye por `[REDACTED]` el valor de cualquier clave que contenga `password`, `secret`, `token` o `key` antes de guardar.
 - **Validación de entrada:** esquemas Pydantic estrictos (`extra="forbid"` en actualizaciones, plataformas permitidas validadas, fechas con zona, URLs `http(s)`).
-- **Cumplimiento:** el sistema exige un `Rights` verificado y vigente para avanzar trabajos y no permite publicar. No sustituye la revisión legal de cada acuerdo.
+- **Ejecución de herramientas externas:** FFmpeg y ffprobe se invocan solo con listas de argumentos y `shell=False`, con rutas validadas dentro de `STORAGE_ROOT`; la salida de error se resume sin rutas absolutas.
+- **Cumplimiento:** el sistema exige un `Rights` verificado y vigente para avanzar trabajos, transcribir, renderizar y aprobar clips, y no permite publicar. No sustituye la revisión legal de cada acuerdo.
 
 ## 7. Limitaciones conocidas
 
 - **Sin autenticación ni autorización:** la API confía en el aislamiento por loopback. Debe resolverse antes de exponer cualquier integración (n8n, MCP, acceso remoto).
 - **`commercial_use_allowed` es informativo.** Desde la etapa 2.1 el guardián **sí** valida `allowed_platforms`: si la lista no está vacía y la plataforma del canal no figura en ella, bloquea con `409` y registra un `warning` (`job.platform_blocked` / `clip.platform_blocked`). Una lista vacía significa «sin restricción».
-- **Sin procesamiento real:** no hay FFmpeg, Whisper ni publicación. La simulación solo mueve estados; los handlers de transcripción y render son stubs que terminan en `error`.
+- **Sin publicación ni selección automática de clips:** los candidatos se crean a mano; la publicación real sigue bloqueada por diseño.
+- **Un único tipo de render:** vertical 9:16 con recorte central (`crop`) y un solo estilo de subtítulos; no hay reencuadre inteligente ni edición adicional.
+- **Dependencias de la máquina:** FFmpeg debe estar instalado y en el `PATH` del worker; el modelo de Whisper se descarga la primera vez. La transcripción procesa un trabajo a la vez por proceso.
 - **El worker ARQ debe estar en marcha** para que los trabajos encolados avancen (con `JOB_DISPATCHER_MODE=arq`). Si el worker se detiene en mitad de una ejecución, ese trabajo queda en `analyzing` hasta que se reintente a mano.
 - **Sin `DELETE`:** solo archivado lógico; la limpieza de datos temporales requiere SQL.
-- **Paginación básica:** `limit` (máx. 500) y `offset`, sin totales; el dashboard carga hasta 500 registros por lista. El dashboard aún no muestra transcripciones, clips ni el modo del dispatcher.
-- **Sin máquina de estados para clips:** solo se protege el paso a `approved` (derechos y plataforma).
+- **Paginación básica:** `limit` (máx. 500) y `offset`, sin totales; el dashboard carga hasta 500 registros por lista. El dashboard muestra clips (`/clips`) pero aún no transcripciones ni el modo del dispatcher.
+- **Sin máquina de estados completa para clips:** se protege el paso a `approved` (derechos y plataforma) y el render solo parte de ciertos estados; el resto de cambios vía `PATCH` es libre.
 - **Dependencias del backend sin fijar** (`pyproject.toml` sin lockfile); ARQ obliga a `redis-py` 5.x. El dashboard sí fija versiones con `package-lock.json`.
-- **Sin CI ni pruebas del dashboard:** la interfaz se verificó con `tsc`, el build y pruebas manuales; el backend tiene 87 pruebas automatizadas.
+- **Sin CI ni pruebas del dashboard:** la interfaz se verificó con `tsc`, el build y pruebas manuales; el backend tiene 167 pruebas automatizadas (FFmpeg y Whisper se simulan en ellas; la ejecución real se verificó a mano con NVENC y CUDA).
 - **Sin política de retención** para `system_logs`.
 
 ## 8. Mapa de integración para la Fase 2
 
 | Capacidad | Dónde se conecta | Enfoque |
 | --- | --- | --- |
-| **ARQ** ✅ *(etapa 2.2)* | `services/job_dispatcher.py` (`ArqJobDispatcher`), `app/worker.py`, `services/job_runner.py` | Hecho: encola solo el `job_id` en Redis y el worker abre su propia sesión y usa `job_service.transition_job`/`set_progress`, por lo que el control de derechos se mantiene. Pendiente: handlers reales de transcripción y render (stubs en `run_transcribe_job` y `run_clip_render_job`). |
-| **FFmpeg** | Nuevo servicio en `services/` + `job_type="clip_render"` (ya existe en el enum) | Lee entradas con `storage.resolve_in_storage`, escribe en `processing/` y publica el resultado en `completed/`; guarda metadatos en `output_payload`. Se ejecuta como proceso nativo de Windows (ADR-001). |
-| **Whisper local (GPU RTX 4060)** | Nuevo servicio + `job_type="transcribe"` (ya existe) | Ejecución nativa en Windows para aprovechar CUDA (la RTX 4060 suele traer 8 GB de VRAM, lo que condiciona el tamaño de modelo y la precisión). Transcripción como paso previo a la selección de clips; resultado en `output_payload`. |
+| **ARQ** ✅ *(etapa 2.2)* | `services/job_dispatcher.py` (`ArqJobDispatcher`), `app/worker.py`, `services/job_runner.py` | Hecho: encola solo el `job_id` en Redis y el worker abre su propia sesión y usa `job_service.transition_job`/`set_progress`, por lo que el control de derechos se mantiene. |
+| **FFmpeg** ✅ *(etapas 2.3 y 2.4)* | `services/media_service.py`, `services/clip_render_service.py` | Hecho: extracción de audio y render 9:16 con NVENC, leyendo con `storage.resolve_in_storage`, escribiendo en `processing/` y publicando en `completed/`, con metadatos en `output_payload`. Proceso nativo de Windows (ADR-001). |
+| **Whisper local (GPU RTX 4060)** ✅ *(etapa 2.3)* | `services/transcription_service.py` | Hecho: faster-whisper nativo en Windows con CUDA (`float16`) y respaldo a CPU. Con 8 GB de VRAM conviene `small` o `medium`; `large-v3` queda justo. Siguiente paso natural: selección automática de clips a partir de la transcripción. |
 | **n8n** | Llamadas HTTP a `/api/v1` | Contenedor propio ligado a `127.0.0.1`. **Requiere antes** autenticación en la API (sección 7). Usaría los mismos endpoints, por lo que hereda las reglas de derechos. |
 | **MCP** | Herramientas que invocan directamente `backend/app/services/` | Cada herramienta envuelve una función de servicio (`create_job`, `transition_job`, etc.) y traduce `AppError` a respuestas de herramienta. Es la razón de la ADR-003: las reglas no están en los routers. |
 | **Publicación real** | `job_service.transition_job` | Hoy bloqueada por diseño. Habilitarla debe ser una decisión explícita (bandera de configuración, revisión humana previa y auditoría), nunca un efecto lateral de otra integración. |

@@ -36,6 +36,7 @@ Transcripción local y herramientas de medios (todas opcionales; los valores por
 | `WHISPER_DEVICE` | `auto` (por defecto), `cuda`, `cpu` | `auto` intenta la GPU NVIDIA y cae a CPU si CUDA no está disponible. |
 | `WHISPER_COMPUTE_TYPE` | `auto` (por defecto), `float16`, `int8_float16`, `int8`, `float32` | `auto` usa `float16` en CUDA e `int8` en CPU. |
 | `FFMPEG_BIN` / `FFPROBE_BIN` | `ffmpeg` / `ffprobe` (por defecto) | Nombre o ruta completa de los binarios si no están en el `PATH`. |
+| `FFMPEG_VIDEO_ENCODER` | `auto` (por defecto), `h264_nvenc`, `libx264` | Codificador del render de clips. `auto` usa la GPU NVIDIA (`h264_nvenc`) y, si falla, cae a CPU (`libx264`, `-preset fast -crf 20`). |
 
 Opcional para el dashboard: `dashboard/.env.example` define `VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1` (también es el valor por defecto). Cópialo a `dashboard/.env` solo si necesitas otra URL.
 
@@ -114,7 +115,7 @@ Debe mostrar `Starting worker for 3 functions: run_demo_simulation, run_transcri
 - Si no hay worker, los trabajos simulados quedan en `analyzing`; los trabajos encolados se conservan en Redis y se procesan en cuanto el worker arranca.
 - Configuración: `max_jobs=2`, `job_timeout=1800` s, `max_tries=2`. Solo se conecta a Redis en `127.0.0.1`.
 - Para probar: crea un trabajo con una fuente con permiso vigente y pulsa **Simular** en `/jobs`; debe pasar por `analyzing` (10 → 25 → 60 %) hasta `candidate` (100 %).
-- `run_transcribe_job` es real (ver *FFmpeg y transcripción local con Whisper*). `run_clip_render_job` sigue siendo un stub: deja el trabajo en `error` con `Handler not implemented yet (scheduled for Stage 2.4)`.
+- Los handlers `run_transcribe_job` y `run_clip_render_job` son reales (ver *FFmpeg y transcripción local con Whisper* y *Render de clips 9:16*). Necesitan FFmpeg instalado; el de transcripción, además, el modelo de Whisper.
 
 ### FFmpeg y transcripción local con Whisper
 
@@ -149,6 +150,25 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/sources/<SOURCE
 ```
 
 Sustituye `<SOURCE_ID>`. El cuerpo es opcional (`channel_id`, `language`, `priority`). Responde `202` con el trabajo; el worker lo lleva por `analyzing` (10 → 30 → 75 %) hasta `candidate` (100 %) y guarda el `Transcript` (`GET /api/v1/transcripts?source_id=...`). Con `channel_id` también se valida que la plataforma del canal esté permitida. El audio temporal (`storage/processing/<job_id>.wav`) se borra siempre. Errores: `422` si falta `file_path` o el archivo; `409` si no hay permiso válido o la plataforma no está permitida.
+
+### Render de clips 9:16 (FFmpeg + NVENC)
+
+Convierte un tramo de una fuente en un MP4 vertical de **1080×1920**, con audio normalizado (`loudnorm`, AAC 192 kbit/s a 48 kHz) y subtítulos quemados si el clip tiene transcripción. Requiere FFmpeg (sección anterior), la API, el worker y Redis en marcha.
+
+1. La fuente necesita `file_path` (relativo a `storage/`) con un archivo existente y un `Rights` verificado y vigente.
+2. Crea un clip candidato (vista **Clips** del dashboard, o `POST /api/v1/clips`) con `source_id`, `start_sec`, `end_sec` y, opcionalmente, `channel_id` y `transcript_id`. Con `transcript_id`, los segmentos que caen dentro del rango se convierten en un `.srt` relativo al inicio del clip; sin transcripción o sin segmentos en el rango, el clip se renderiza sin subtítulos.
+3. Renderiza desde el dashboard (**Renderizar**) o con la API:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/clips/<CLIP_ID>/render
+```
+
+Responde `202` con el trabajo (`clip_render`). El worker lo lleva por `editing` (10 → 30 → 80 %) hasta `review` (100 %) y deja en `storage/completed/<clip_id>.mp4` (y `<clip_id>.srt`). El render se hace primero en `storage/processing/<job_id>.mp4` y se mueve al terminar; el temporal se borra siempre.
+
+- **Revisión humana obligatoria:** el clip y el trabajo terminan siempre en `review`, nunca en `approved` ni `published`. Aprobar (`PATCH /api/v1/clips/<CLIP_ID>` con `{"status":"approved"}`, o el botón **Aprobar** de la vista previa) exige permiso verificado y vigente y que la plataforma del canal esté permitida (`409` si no). La publicación sigue deshabilitada.
+- **Errores:** `422` si falta `file_path` o el archivo; `409` si no hay permiso válido, la plataforma no está permitida o el clip ya se está renderizando (o está aprobado). Si el render falla, el trabajo y el clip quedan en `error` con el motivo, y se puede reintentar.
+- **Vista previa:** `GET /api/v1/clips/<CLIP_ID>/media` sirve el MP4 (con soporte de `Range`) y responde `404` si el clip aún no tiene video.
+- **Codificador:** con `FFMPEG_VIDEO_ENCODER=auto` se usa NVENC y se cae a `libx264` si falla; el codificador usado queda en `output_payload.encoder_used` del trabajo.
 
 ### Pruebas y calidad del backend
 
@@ -202,6 +222,7 @@ npm run build
 | `/` | Overview: KPIs, servicios y últimos logs |
 | `/channels` | Canales: búsqueda, filtros, crear/editar/archivar |
 | `/sources` | Fuentes y Autorizaciones (Rights) |
+| `/clips` | Clips: crear candidatos, renderizar, vista previa 9:16 y aprobar/rechazar |
 | `/jobs` | Trabajos: detalle, simular y cambios de estado |
 | `/settings` | Configuración pública e integraciones futuras |
 | `/status` | Salud en vivo y `system_logs` |
@@ -314,6 +335,13 @@ PostgreSQL fija la contraseña al crear el volumen por primera vez. Si cambias `
 - **`No se detectó voz en el audio`:** el archivo no tiene voz (o está en silencio); el trabajo queda en `error`.
 - **Descarga del modelo lenta o aviso de *symlinks*:** es normal la primera vez; el aviso de Hugging Face sobre enlaces simbólicos en Windows es inofensivo (el backend ya lo silencia).
 - **VRAM:** `large-v3` necesita más memoria de la que suele haber en GPUs de 8 GB; usa `small` o `medium`.
+
+### El render de un clip falla o el video no se reproduce
+
+- **El clip queda en `error`:** abre el trabajo en `/jobs` y lee `error_message`. Causas típicas: FFmpeg no está en el `PATH` del worker (reinícialo desde una terminal nueva), el inicio o el fin del clip superan la duración del video, o la fuente no tiene pista de video.
+- **No usa la GPU:** con `FFMPEG_VIDEO_ENCODER=auto` cae a `libx264` si NVENC falla (por ejemplo, sin controlador NVIDIA). Revisa `encoder_used` en el trabajo. Con `h264_nvenc` explícito, el error de NVENC se muestra en lugar de caer a CPU.
+- **Los subtítulos no se ven:** el clip necesita un `transcript_id` de la misma fuente con segmentos dentro de su rango.
+- **La vista previa no carga:** comprueba que la API esté en marcha y abre `/api/v1/clips/<CLIP_ID>/media` directamente; `404` significa que el clip aún no se renderizó.
 
 ### Mensajes `Logging error` o caracteres `?` en el worker
 

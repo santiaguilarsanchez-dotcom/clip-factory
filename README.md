@@ -26,24 +26,26 @@ CLIP FACTORY solo trabaja con contenido **propio o con autorización documentada
 - **Transcripciones y clips**: tablas `transcripts` y `clips` (migración `0002`) y sus endpoints (30 en total).
 - **Guardián de plataforma**: además de permiso verificado y vigente, la plataforma del canal debe figurar en `allowed_platforms` del acuerdo de derechos.
 - **Worker asíncrono con ARQ sobre Redis**: los trabajos se encolan en Redis y los ejecuta un proceso aparte. `JOB_DISPATCHER_MODE=background` conserva el modo sin worker para pruebas rápidas.
-- Ahora son **87 pruebas** automatizadas.
+- **Transcripción local** con FFmpeg y faster-whisper (CUDA en GPU NVIDIA, con respaldo a CPU): `POST /api/v1/sources/{id}/transcribe`.
+- **Clip Engine**: render vertical 1080×1920 con FFmpeg (NVENC `h264_nvenc`, con respaldo a `libx264`), audio normalizado y subtítulos quemados desde la transcripción: `POST /api/v1/clips/{id}/render`. Todo clip renderizado queda en `review`; aprobarlo exige permiso válido y plataforma permitida.
+- **Vista Clips** en el dashboard (`/clips`): crear candidatos, renderizar, vista previa 9:16 y aprobar/rechazar.
+- Ahora son **33 endpoints** y **167 pruebas** automatizadas.
 
 ## Fuera de alcance por ahora
 
 No están implementados y no deben darse por disponibles:
 
-- Procesamiento de video con FFmpeg.
-- Transcripción real con Whisper (los handlers de transcripción y render son stubs que terminan en `error`).
-- Publicación real en plataformas.
-- Integración con MCP o n8n.
+- Publicación real en plataformas (sigue prohibida).
+- Servidor MCP (Etapa 2.5) e integración con n8n.
 - Autenticación de usuarios: la API es de uso local y no tiene login.
-- Transcripciones, clips y modo del dispatcher no se muestran todavía en el dashboard.
+- Selección automática de clips (los candidatos se crean a mano).
+- Transcripciones y el modo del dispatcher no se muestran todavía en el dashboard.
 
 El plan de evolución está en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-mapa-de-integración-para-la-fase-2).
 
 ## Inicio rápido (Windows 11, PowerShell)
 
-Requisitos: Python 3.12+, Node.js 24+, Git y Docker Desktop con WSL2 (detalle y solución de problemas en [docs/SETUP.md](docs/SETUP.md)). Los pasos 3, 4 y 5 dejan procesos corriendo, así que usa una terminal por cada uno.
+Requisitos: Python 3.12+, Node.js 24+, Git y Docker Desktop con WSL2 (detalle y solución de problemas en [docs/SETUP.md](docs/SETUP.md)). Para transcribir y renderizar clips también necesitas **FFmpeg** (`winget install --id Gyan.FFmpeg -e --scope user`, en una terminal nueva) y, para usar la GPU, un controlador NVIDIA reciente (no hace falta el CUDA Toolkit); sin GPU todo funciona en CPU. Los pasos 3, 4 y 5 dejan procesos corriendo, así que usa una terminal por cada uno.
 
 **1. Infraestructura (Docker Compose)** — desde la raíz del repositorio:
 
@@ -72,7 +74,7 @@ python -m venv .venv
 ```
 
 ```powershell
-.\.venv\Scripts\python -m pip install -e ".[dev]"
+.\.venv\Scripts\python -m pip install -e ".[dev,cuda]"
 ```
 
 ```powershell
