@@ -1,0 +1,30 @@
+# Entornos y secretos
+.env
+.env.local
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Dashboard
+dashboard/node_modules/
+dashboard/dist/
+
+# Varios
+*.log
+.DS_Store
+Thumbs.db
+
+# Storage local: ignorar contenido, conservar .gitkeep
+storage/incoming/*
+!storage/incoming/.gitkeep
+storage/processing/*
+!storage/processing/.gitkeep
+storage/completed/*
+!storage/completed/.gitkeep
+storage/archive/*
+!storage/archive/.gitkeep
