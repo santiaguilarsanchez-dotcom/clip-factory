@@ -28,3 +28,6 @@ storage/completed/*
 !storage/completed/.gitkeep
 storage/archive/*
 !storage/archive/.gitkeep
+
+# Artefactos de build
+*.egg-info/
