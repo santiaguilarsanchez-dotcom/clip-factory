@@ -15,6 +15,7 @@ dependencies = [
     "alembic",
     "pydantic-settings",
     "redis",
+    "arq",
 ]
 
 [project.optional-dependencies]

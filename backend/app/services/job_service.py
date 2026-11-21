@@ -18,7 +18,12 @@ from app.models import (
 from app.schemas.job import JobCreate
 from app.services.audit import record_log
 from app.services.common import utcnow
-from app.services.errors import BusinessValidationError, ConflictError, NotFoundError
+from app.services.errors import (
+    BusinessValidationError,
+    ConflictError,
+    NotFoundError,
+    ServiceUnavailableError,
+)
 from app.services.rights_service import check_platform_allowed
 from app.services.source_service import source_authorization
 
@@ -136,7 +141,9 @@ def transition_job(
     *,
     progress: int | None = None,
     error_message: str | None = None,
+    mark_completed: bool = False,
 ) -> ProcessingJob:
+    """`mark_completed` fija `completed_at` al cerrar una ejecución (estado no terminal)."""
     job = get_job(db, job_id)
     current = job.status
 
@@ -188,7 +195,7 @@ def transition_job(
         job.progress = progress
     if target == JobStatus.ANALYZING and job.started_at is None:
         job.started_at = now
-    job.completed_at = now if target in TERMINAL_STATUSES else None
+    job.completed_at = now if (target in TERMINAL_STATUSES or mark_completed) else None
     if target == JobStatus.ERROR:
         job.error_message = (error_message or "Error no especificado")[:2000]
     elif current == JobStatus.ERROR:
@@ -243,5 +250,10 @@ def simulate_job(
         job.id,
     )
     db.commit()
-    dispatcher.dispatch(job.id, background_tasks)
+    try:
+        dispatcher.dispatch(job.id, background_tasks)
+    except ServiceUnavailableError as exc:
+        # El trabajo no quedó encolado: no dejarlo atascado en 'analyzing'.
+        transition_job(db, job_id, JobStatus.ERROR, error_message=exc.message)
+        raise
     return job

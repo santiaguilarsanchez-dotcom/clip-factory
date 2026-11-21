@@ -2,12 +2,17 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import quote_plus
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+if TYPE_CHECKING:
+    from arq.connections import RedisSettings
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 STORAGE_SUBDIRS = ("incoming", "processing", "completed", "archive")
 
 
@@ -36,11 +41,21 @@ class Settings(BaseSettings):
 
     storage_root: Path = Path("./storage")
 
+    # "arq": cola real sobre Redis (requiere el worker). "background": BackgroundTasks de FastAPI.
+    job_dispatcher_mode: Literal["arq", "background"] = "arq"
+
     @field_validator("api_host")
     @classmethod
     def _api_host_local_only(cls, value: str) -> str:
-        if value not in {"127.0.0.1", "localhost", "::1"}:
+        if value not in LOCAL_HOSTS:
             raise ValueError("API_HOST debe ser local (127.0.0.1)")
+        return value
+
+    @field_validator("redis_host")
+    @classmethod
+    def _redis_host_local_only(cls, value: str) -> str:
+        if value not in LOCAL_HOSTS:
+            raise ValueError("REDIS_HOST debe ser local (127.0.0.1)")
         return value
 
     @field_validator("storage_root")
@@ -65,6 +80,18 @@ class Settings(BaseSettings):
     @property
     def redis_url(self) -> str:
         return f"redis://{self.redis_host}:{self.redis_port}/0"
+
+    def arq_redis_settings(self, conn_retries: int = 5) -> "RedisSettings":
+        """RedisSettings de ARQ (solo local). El worker reintenta la conexión; la API, una vez."""
+        from arq.connections import RedisSettings
+
+        return RedisSettings(
+            host=self.redis_host,
+            port=self.redis_port,
+            conn_timeout=2,
+            conn_retries=conn_retries,
+            conn_retry_delay=1,
+        )
 
 
 @lru_cache

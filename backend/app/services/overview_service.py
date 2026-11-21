@@ -79,6 +79,7 @@ def get_public_settings() -> AppSettingsPublic:
         api_host=s.api_host,
         api_port=s.api_port,
         cors_origins=s.cors_origins_list,
+        job_dispatcher_mode=s.job_dispatcher_mode,
         database={"host": s.postgres_host, "port": s.postgres_port, "name": s.postgres_db},
         redis={"host": s.redis_host, "port": s.redis_port},
         storage=storage.storage_summary(),

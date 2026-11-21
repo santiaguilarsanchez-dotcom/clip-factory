@@ -19,3 +19,9 @@ class ConflictError(AppError):
 
 class BusinessValidationError(AppError):
     status_code = 422
+
+
+class ServiceUnavailableError(AppError):
+    """Una dependencia (p. ej. Redis) no responde."""
+
+    status_code = 503

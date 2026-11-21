@@ -16,5 +16,6 @@ def health() -> dict:
         "status": overall_status(checks),
         "version": __version__,
         "environment": get_settings().app_env,
+        "job_dispatcher_mode": get_settings().job_dispatcher_mode,
         "checks": checks,
     }

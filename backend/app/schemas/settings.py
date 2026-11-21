@@ -26,6 +26,7 @@ class AppSettingsPublic(BaseModel):
     api_host: str
     api_port: int
     cors_origins: list[str]
+    job_dispatcher_mode: str
     database: DatabasePublic
     redis: EndpointPublic
     storage: dict[str, Any]

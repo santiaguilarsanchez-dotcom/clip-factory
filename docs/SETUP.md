@@ -19,7 +19,14 @@ Copy-Item .env.example .env
 
 El `.env` de la raíz lo leen el backend y Docker Compose. **No se versiona.** Todos los valores de ejemplo son locales (`127.0.0.1`); `POSTGRES_PASSWORD=change_me_local_only` es solo un marcador: puedes cambiarlo, pero hazlo **antes** del primer arranque (ver *Contraseña de PostgreSQL rechazada* más abajo).
 
-El backend falla al arrancar si faltan `POSTGRES_DB`, `POSTGRES_USER` o `POSTGRES_PASSWORD`, o si `API_HOST` no es local.
+El backend falla al arrancar si faltan `POSTGRES_DB`, `POSTGRES_USER` o `POSTGRES_PASSWORD`, o si `API_HOST` o `REDIS_HOST` no son locales.
+
+`JOB_DISPATCHER_MODE` elige cómo se ejecutan los trabajos:
+
+- `arq` (valor de `.env.example`): cola real sobre Redis; requiere el **worker ARQ** en marcha (sección 3).
+- `background`: `BackgroundTasks` dentro de la propia API, sin worker. Útil para pruebas rápidas.
+
+Si actualizas desde una versión anterior, añade `JOB_DISPATCHER_MODE=arq` a tu `.env` (si falta, el valor por defecto también es `arq`).
 
 Opcional para el dashboard: `dashboard/.env.example` define `VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1` (también es el valor por defecto). Cópialo a `dashboard/.env` solo si necesitas otra URL.
 
@@ -85,6 +92,21 @@ Arranque de la API:
 
 Documentación interactiva: <http://127.0.0.1:8000/docs> · Salud: <http://127.0.0.1:8000/api/v1/health>. Detén la API con `Ctrl+C`.
 
+### Worker ARQ (solo con `JOB_DISPATCHER_MODE=arq`)
+
+El worker ejecuta los trabajos encolados en Redis. Arráncalo en **otra terminal**, desde `backend/` y con Docker (Redis) en marcha:
+
+```powershell
+.\.venv\Scripts\arq.exe app.worker.WorkerSettings
+```
+
+Debe mostrar `Starting worker for 3 functions: run_demo_simulation, run_transcribe_job, run_clip_render_job`. Detenlo con `Ctrl+C`.
+
+- Si no hay worker, los trabajos simulados quedan en `analyzing`; los trabajos encolados se conservan en Redis y se procesan en cuanto el worker arranca.
+- Configuración: `max_jobs=2`, `job_timeout=1800` s, `max_tries=2`. Solo se conecta a Redis en `127.0.0.1`.
+- Para probar: crea un trabajo con una fuente con permiso vigente y pulsa **Simular** en `/jobs`; debe pasar por `analyzing` (10 → 25 → 60 %) hasta `candidate` (100 %).
+- Los handlers `run_transcribe_job` y `run_clip_render_job` son stubs: dejan el trabajo en `error` con `Handler not implemented yet (scheduled for Stage 2.3/2.4)`.
+
 ### Pruebas y calidad del backend
 
 Requieren PostgreSQL y Redis en marcha y la migración aplicada. Cada prueba corre en una transacción que se revierte, por lo que no ensucian la base de desarrollo.
@@ -141,7 +163,7 @@ npm run build
 | `/settings` | Configuración pública e integraciones futuras |
 | `/status` | Salud en vivo y `system_logs` |
 
-## 5. Flujo diario (tres terminales)
+## 5. Flujo diario (cuatro terminales con `arq`; tres con `background`)
 
 ```powershell
 docker compose --env-file .env -f infrastructure/docker-compose.yml up -d
@@ -149,6 +171,10 @@ docker compose --env-file .env -f infrastructure/docker-compose.yml up -d
 
 ```powershell
 cd backend; .\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+```powershell
+cd backend; .\.venv\Scripts\arq.exe app.worker.WorkerSettings
 ```
 
 ```powershell
@@ -231,6 +257,16 @@ Si el conflicto es con `5432` (PostgreSQL) o `6379` (Redis) de otra instalación
 ### Contraseña de PostgreSQL rechazada
 
 PostgreSQL fija la contraseña al crear el volumen por primera vez. Si cambias `POSTGRES_PASSWORD` en `.env` después, la API fallará con `password authentication failed`. Restaura el valor anterior o resetea la base (sección anterior).
+
+### El trabajo se queda en `analyzing` o Simular responde `503`
+
+- **Se queda en `analyzing`:** el modo es `arq` y el worker no está en marcha. Arráncalo (sección 3); el trabajo encolado se procesa en cuanto conecta.
+- **`503 Service Unavailable` al simular:** la API no pudo encolar porque Redis no responde (suele ser Docker apagado). El trabajo queda en `error`; arranca los contenedores y repítelo pasándolo de `error` a `received` en `/jobs`.
+- **Para ejecutar sin worker**, pon `JOB_DISPATCHER_MODE=background` en `.env` y reinicia la API.
+
+### Mensajes `Logging error` o caracteres `?` en el worker
+
+ARQ escribe flechas Unicode en sus logs; con la salida redirigida a un archivo, Windows (cp1252) no puede codificarlas. `app/worker.py` ya sustituye esos caracteres por `?` para evitar el error. Si ves el aviso en una consola propia, define `$env:PYTHONUTF8 = "1"` antes de arrancar el worker.
 
 ### Avisos LF/CRLF de Git
 
