@@ -1,23 +1,153 @@
 # CLIP FACTORY
 
-Plataforma **local-first** de clipping para contenido propio o autorizado. Todo corre en tu máquina; los servicios locales solo escuchan en `127.0.0.1`.
+Plataforma **local-first** para gestionar el *clipping* de contenido propio o autorizado: registra canales, fuentes y permisos, controla el flujo de trabajos y deja auditoría de cada decisión. Todo corre en tu equipo; ningún servicio escucha fuera de `127.0.0.1`.
 
-## Estado actual
+> **Versión actual: `v0.1.0` — Fase 1 (Core System).** Es la base del sistema: datos, reglas de derechos, API y dashboard. Todavía **no procesa video**.
 
-**Fase 1 – Core System v0.1: en progreso.** Actualmente se encuentra la Etapa 2 (esqueleto del repositorio). Aún no hay endpoints ni interfaz.
+## Principio esencial: derechos y cumplimiento
+
+CLIP FACTORY solo trabaja con contenido **propio o con autorización documentada**. Esto no es una recomendación: el sistema lo impone.
+
+- Cada `Source` se respalda con un registro de `Rights` (titular, evidencia, alcance, vigencia, estado de verificación).
+- Un trabajo ligado a una fuente **sin permiso verificado y vigente** no puede pasar a `analyzing`, `editing`, `approved` ni `scheduled`: la API responde `409 Conflict` y registra un `warning` en `system_logs`.
+- La **publicación real está deshabilitada** en la Fase 1: cualquier intento de pasar un trabajo a `published` responde `409 Conflict`.
+- Todas las decisiones relevantes quedan en `system_logs`, sin secretos.
+
+## Qué incluye v0.1.0
+
+- **Infraestructura local**: PostgreSQL 16 y Redis 7 con Docker Compose, ligados a `127.0.0.1`.
+- **Backend** (Python 3.12 + FastAPI): 23 endpoints bajo `/api/v1` para canales, derechos, fuentes, trabajos, logs, resumen, configuración pública y salud; modelos SQLAlchemy 2.0 y migración Alembic.
+- **Reglas de negocio** en `backend/app/services/`: control de derechos, máquina de estados de trabajos, bloqueo de publicación, almacenamiento seguro (anti *path traversal*, SHA-256) y auditoría.
+- **Dashboard** (React + TypeScript + Vite + Tailwind CSS): 6 vistas — Overview, Channels, Sources (con Rights), Jobs, Settings y System Status.
+- **Datos demo** idempotentes (`[DEMO]`) y **52 pruebas** automatizadas, incluida una prueba de flujo completo.
+
+## Fuera de alcance en v0.1.0
+
+No están implementados y no deben darse por disponibles:
+
+- Procesamiento de video con FFmpeg.
+- Transcripción con Whisper.
+- Publicación real en plataformas.
+- Integración con MCP o n8n.
+- Cola de trabajos distribuida (ARQ/Celery): la Fase 1 usa `BackgroundTasks` con una simulación segura.
+- Autenticación de usuarios: la API es de uso local y no tiene login.
+
+El plan de evolución está en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-mapa-de-integración-para-la-fase-2).
+
+## Inicio rápido (Windows 11, PowerShell)
+
+Requisitos: Python 3.12+, Node.js 24+, Git y Docker Desktop con WSL2 (detalle y solución de problemas en [docs/SETUP.md](docs/SETUP.md)). Los pasos 3 y 4 dejan procesos corriendo, así que usa una terminal por cada uno.
+
+**1. Infraestructura (Docker Compose)** — desde la raíz del repositorio:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+```powershell
+docker compose --env-file .env -f infrastructure/docker-compose.yml up -d
+```
+
+Comprueba que PostgreSQL y Redis aparezcan `healthy`:
+
+```powershell
+docker compose --env-file .env -f infrastructure/docker-compose.yml ps
+```
+
+**2. Backend: entorno, migraciones y datos demo:**
+
+```powershell
+cd backend
+```
+
+```powershell
+python -m venv .venv
+```
+
+```powershell
+.\.venv\Scripts\python -m pip install -e ".[dev]"
+```
+
+```powershell
+.\.venv\Scripts\alembic upgrade head
+```
+
+```powershell
+.\.venv\Scripts\python -m app.seed
+```
+
+**3. API FastAPI** en `127.0.0.1:8000` (terminal 2, dentro de `backend/`):
+
+```powershell
+.\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+**4. Dashboard** en `127.0.0.1:5173` (terminal 3, desde la raíz):
+
+```powershell
+cd dashboard
+```
+
+```powershell
+npm install
+```
+
+```powershell
+npm run dev
+```
+
+**5. Verifica:**
+
+- API y documentación interactiva: <http://127.0.0.1:8000/docs>
+- Estado del sistema en el dashboard: <http://127.0.0.1:5173/status> (API, PostgreSQL, Redis y las 4 carpetas de storage deben salir en **OK**).
+
+## Detener todo
+
+1. En las terminales de la API y del dashboard, pulsa `Ctrl+C`.
+2. Desde la raíz del repositorio, detén los contenedores **sin borrar datos**:
+
+```powershell
+docker compose --env-file .env -f infrastructure/docker-compose.yml down
+```
+
+Los datos viven en los volúmenes `clip_factory_pgdata` y `clip_factory_redisdata`. No uses `-v` salvo que quieras borrarlos (ver *Resetear la base* en [docs/SETUP.md](docs/SETUP.md)).
+
+## Pruebas y calidad
+
+Las pruebas necesitan PostgreSQL y Redis en marcha. Cada prueba corre en una transacción que se revierte: no ensucian la base de desarrollo.
+
+Desde `backend/`:
+
+```powershell
+.\.venv\Scripts\python -m pytest
+```
+
+```powershell
+.\.venv\Scripts\ruff check .
+```
+
+Desde `dashboard/`:
+
+```powershell
+npx tsc --noEmit
+```
+
+```powershell
+npm run build
+```
 
 ## Estructura del repositorio
 
 ```
-backend/          API (Python 3.12 + FastAPI): app/{api,core,models,schemas,services}, tests/
-dashboard/        Frontend (React + TypeScript + Vite) — pendiente
-infrastructure/   Docker Compose para PostgreSQL y Redis — pendiente
-storage/          Archivos locales: incoming, processing, completed, archive
-docs/             Documentación del proyecto
+backend/          API FastAPI: app/{api,core,models,schemas,services}, alembic/, tests/
+dashboard/        Frontend React + TypeScript + Vite + Tailwind
+infrastructure/   docker-compose.yml (PostgreSQL 16 y Redis 7)
+storage/          incoming, processing, completed, archive (contenido ignorado por Git)
+docs/             ARCHITECTURE.md y SETUP.md
 .env.example      Variables de entorno de ejemplo (sin secretos reales)
 ```
 
 ## Documentación
 
-- [Arquitectura y decisiones (ADR)](docs/ARCHITECTURE.md)
-- [Guía de configuración](docs/SETUP.md)
+- [Arquitectura, decisiones (ADR), seguridad y hoja de ruta](docs/ARCHITECTURE.md)
+- [Guía de configuración y solución de problemas](docs/SETUP.md)
