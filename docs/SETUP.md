@@ -87,6 +87,58 @@ Las pruebas usan PostgreSQL y Redis locales; cada prueba corre en una transacci�
 - La publicación real está deshabilitada: pasar un trabajo a `published` devuelve `409 Conflict`.
 - Un trabajo ligado a una fuente sin `Rights` verificado y vigente no puede pasar a `analyzing`, `editing`, `approved` ni `scheduled` (`409 Conflict` y `warning` en `system_logs`).
 
-## Dashboard
+## Dashboard (React + TypeScript + Vite + Tailwind CSS)
 
-> Las instrucciones de arranque del dashboard se completarán en la **Etapa 5**.
+Ejecuta desde `dashboard/`. Requiere Node.js 24+ y la API en marcha (`http://127.0.0.1:8000`) para mostrar datos.
+
+### Instalación
+
+```powershell
+cd dashboard
+npm install
+```
+
+Opcional: copia `dashboard/.env.example` a `dashboard/.env` si necesitas otra `VITE_API_BASE_URL` (por defecto `http://127.0.0.1:8000/api/v1`). El archivo `.env` no se versiona.
+
+### Arranque en desarrollo
+
+```powershell
+npm run dev
+```
+
+Abre <http://127.0.0.1:5173>. Vite escucha únicamente en `127.0.0.1:5173` (`strictPort`: si el puerto está ocupado, falla en vez de cambiar de puerto, para respetar el CORS del backend).
+
+### Verificación de tipos y build de producción
+
+```powershell
+npx tsc --noEmit
+```
+
+```powershell
+npm run build
+```
+
+### Vistas
+
+| Ruta | Vista |
+| --- | --- |
+| `/` | Overview: KPIs, servicios y últimos logs |
+| `/channels` | Canales: búsqueda, filtros, crear/editar/archivar |
+| `/sources` | Fuentes y Autorizaciones (Rights) |
+| `/jobs` | Trabajos: detalle, simular y cambios de estado |
+| `/settings` | Configuración pública e integraciones futuras |
+| `/status` | Salud en vivo y `system_logs` |
+
+### Flujo completo (tres terminales)
+
+```powershell
+docker compose --env-file .env -f infrastructure/docker-compose.yml up -d
+```
+
+```powershell
+cd backend; .\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+```powershell
+cd dashboard; npm run dev
+```
