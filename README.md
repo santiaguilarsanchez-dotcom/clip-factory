@@ -2,7 +2,7 @@
 
 Plataforma **local-first** para gestionar el *clipping* de contenido propio o autorizado: registra canales, fuentes y permisos, controla el flujo de trabajos y deja auditoría de cada decisión. Todo corre en tu equipo; ningún servicio escucha fuera de `127.0.0.1`.
 
-> **Versión actual: `v0.1.0` — Fase 1 (Core System).** Es la base del sistema: datos, reglas de derechos, API y dashboard. Todavía **no procesa video**.
+> **Versión publicada: `v0.1.0` — Fase 1 (Core System)**: datos, reglas de derechos, API y dashboard. La **Fase 2 está en curso** sobre esa base (transcripciones y clips, worker ARQ). Todavía **no procesa video**.
 
 ## Principio esencial: derechos y cumplimiento
 
@@ -21,22 +21,29 @@ CLIP FACTORY solo trabaja con contenido **propio o con autorización documentada
 - **Dashboard** (React + TypeScript + Vite + Tailwind CSS): 6 vistas — Overview, Channels, Sources (con Rights), Jobs, Settings y System Status.
 - **Datos demo** idempotentes (`[DEMO]`) y **52 pruebas** automatizadas, incluida una prueba de flujo completo.
 
-## Fuera de alcance en v0.1.0
+### Avances de la Fase 2 (posteriores al tag `v0.1.0`)
+
+- **Transcripciones y clips**: tablas `transcripts` y `clips` (migración `0002`) y sus endpoints (30 en total).
+- **Guardián de plataforma**: además de permiso verificado y vigente, la plataforma del canal debe figurar en `allowed_platforms` del acuerdo de derechos.
+- **Worker asíncrono con ARQ sobre Redis**: los trabajos se encolan en Redis y los ejecuta un proceso aparte. `JOB_DISPATCHER_MODE=background` conserva el modo sin worker para pruebas rápidas.
+- Ahora son **87 pruebas** automatizadas.
+
+## Fuera de alcance por ahora
 
 No están implementados y no deben darse por disponibles:
 
 - Procesamiento de video con FFmpeg.
-- Transcripción con Whisper.
+- Transcripción real con Whisper (los handlers de transcripción y render son stubs que terminan en `error`).
 - Publicación real en plataformas.
 - Integración con MCP o n8n.
-- Cola de trabajos distribuida (ARQ/Celery): la Fase 1 usa `BackgroundTasks` con una simulación segura.
 - Autenticación de usuarios: la API es de uso local y no tiene login.
+- Transcripciones, clips y modo del dispatcher no se muestran todavía en el dashboard.
 
 El plan de evolución está en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-mapa-de-integración-para-la-fase-2).
 
 ## Inicio rápido (Windows 11, PowerShell)
 
-Requisitos: Python 3.12+, Node.js 24+, Git y Docker Desktop con WSL2 (detalle y solución de problemas en [docs/SETUP.md](docs/SETUP.md)). Los pasos 3 y 4 dejan procesos corriendo, así que usa una terminal por cada uno.
+Requisitos: Python 3.12+, Node.js 24+, Git y Docker Desktop con WSL2 (detalle y solución de problemas en [docs/SETUP.md](docs/SETUP.md)). Los pasos 3, 4 y 5 dejan procesos corriendo, así que usa una terminal por cada uno.
 
 **1. Infraestructura (Docker Compose)** — desde la raíz del repositorio:
 
@@ -82,7 +89,13 @@ python -m venv .venv
 .\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-**4. Dashboard** en `127.0.0.1:5173` (terminal 3, desde la raíz):
+**4. Worker ARQ** (terminal 3, dentro de `backend/`). Ejecuta los trabajos encolados en Redis; sin él, **Simular** deja los trabajos en `analyzing`. Si prefieres no usarlo, pon `JOB_DISPATCHER_MODE=background` en `.env` y salta este paso.
+
+```powershell
+.\.venv\Scripts\arq.exe app.worker.WorkerSettings
+```
+
+**5. Dashboard** en `127.0.0.1:5173` (terminal 4, desde la raíz):
 
 ```powershell
 cd dashboard
@@ -96,14 +109,15 @@ npm install
 npm run dev
 ```
 
-**5. Verifica:**
+**6. Verifica:**
 
 - API y documentación interactiva: <http://127.0.0.1:8000/docs>
 - Estado del sistema en el dashboard: <http://127.0.0.1:5173/status> (API, PostgreSQL, Redis y las 4 carpetas de storage deben salir en **OK**).
+- Worker: en `/jobs`, abre un trabajo demo con permiso vigente, pulsa **Simular** y comprueba que llega a `candidate` (100 %). Esto cambia el estado de ese trabajo demo (para volver a empezar, resetea la base como indica [docs/SETUP.md](docs/SETUP.md)).
 
 ## Detener todo
 
-1. En las terminales de la API y del dashboard, pulsa `Ctrl+C`.
+1. En las terminales de la API, del worker y del dashboard, pulsa `Ctrl+C`.
 2. Desde la raíz del repositorio, detén los contenedores **sin borrar datos**:
 
 ```powershell
