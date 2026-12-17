@@ -12,12 +12,12 @@ import type {
   VerificationStatus,
 } from "./api/types";
 
-// --- Formato ---
+// --- Formatting ---
 export function fmtDate(value: string | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("es", { dateStyle: "short", timeStyle: "short" });
+  return date.toLocaleString("en", { dateStyle: "short", timeStyle: "short" });
 }
 
 export function fmtBytes(bytes: number): string {
@@ -27,14 +27,14 @@ export function fmtBytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
-/** datetime-local (hora local) -> ISO con zona (requerido por la API). */
+/** datetime-local (local time) -> ISO with timezone (required by the API). */
 export function localToIso(value: string): string | null {
   if (!value) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-/** ISO -> valor para <input type="datetime-local">. */
+/** ISO -> value for <input type="datetime-local">. */
 export function isoToLocal(value: string | null): string {
   if (!value) return "";
   const date = new Date(value);
@@ -48,18 +48,18 @@ export function emptyToNull(value: string): string | null {
   return trimmed === "" ? null : trimmed;
 }
 
-// --- Etiquetas ---
+// --- Labels ---
 export const PLATFORM_LABEL: Record<ChannelPlatform, string> = {
   youtube_shorts: "YouTube Shorts",
   tiktok: "TikTok",
   instagram_reels: "Instagram Reels",
-  other: "Otra",
+  other: "Other",
 };
 
 export const CHANNEL_STATUS_LABEL: Record<ChannelStatus, string> = {
-  active: "Activo",
-  paused: "Pausado",
-  archived: "Archivado",
+  active: "Active",
+  paused: "Paused",
+  archived: "Archived",
 };
 
 export const CHANNEL_STATUS_TONE: Record<ChannelStatus, Tone> = {
@@ -69,18 +69,18 @@ export const CHANNEL_STATUS_TONE: Record<ChannelStatus, Tone> = {
 };
 
 export const SOURCE_STATUS_LABEL: Record<SourceStatus, string> = {
-  registered: "Registrada",
-  verified: "Verificada",
-  blocked: "Bloqueada",
-  archived: "Archivada",
+  registered: "Registered",
+  verified: "Verified",
+  blocked: "Blocked",
+  archived: "Archived",
 };
 
 export const VERIFICATION_LABEL: Record<VerificationStatus, string> = {
-  pending: "Pendiente",
-  verified: "Verificado",
-  expired: "Vencido",
-  revoked: "Revocado",
-  ambiguous: "Ambiguo",
+  pending: "Pending",
+  verified: "Verified",
+  expired: "Expired",
+  revoked: "Revoked",
+  ambiguous: "Ambiguous",
 };
 
 export const VERIFICATION_TONE: Record<VerificationStatus, Tone> = {
@@ -126,16 +126,16 @@ export interface AuthBadge {
   tone: Tone;
 }
 
-/** Estado de autorización visible de una fuente (a partir de su Rights). */
+/** Visible authorization status of a source (derived from its Rights). */
 export function authBadge(source: Source): AuthBadge {
-  if (source.status === "archived") return { label: "Archivada", tone: "neutral" };
-  if (source.status === "blocked") return { label: "Bloqueada", tone: "red" };
+  if (source.status === "archived") return { label: "Archived", tone: "neutral" };
+  if (source.status === "blocked") return { label: "Blocked", tone: "red" };
   const rights = source.rights;
-  if (!rights) return { label: "Sin permiso", tone: "red" };
+  if (!rights) return { label: "No rights", tone: "red" };
   if (rights.verification_status === "verified") {
     return rights.is_currently_valid
-      ? { label: "Verificado vigente", tone: "green" }
-      : { label: "Vencido", tone: "red" };
+      ? { label: "Verified and current", tone: "green" }
+      : { label: "Expired", tone: "red" };
   }
   return {
     label: VERIFICATION_LABEL[rights.verification_status],
@@ -143,7 +143,7 @@ export function authBadge(source: Source): AuthBadge {
   };
 }
 
-// --- Carga de datos ---
+// --- Data loading ---
 export function useFetch<T>(loader: () => Promise<T>, deps: unknown[]) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -184,11 +184,11 @@ export function useDebounced<T>(value: T, delay = 300): T {
 }
 
 export const CLIP_STATUS_LABEL: Record<ClipStatus, string> = {
-  candidate: "Candidato",
-  rendering: "Renderizando",
-  review: "En revisión",
-  approved: "Aprobado",
-  rejected: "Rechazado",
+  candidate: "Candidate",
+  rendering: "Rendering",
+  review: "In review",
+  approved: "Approved",
+  rejected: "Rejected",
   error: "Error",
 };
 

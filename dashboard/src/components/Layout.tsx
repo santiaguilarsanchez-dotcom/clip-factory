@@ -74,7 +74,7 @@ export default function Layout() {
           </div>
           <div
             className="flex items-center gap-1.5 text-xs text-slate-400 md:mt-3"
-            title="Estado de la API"
+            title="API status"
           >
             <span className={`h-2 w-2 rounded-full ${dot}`} />
             API {label}
@@ -100,14 +100,14 @@ export default function Layout() {
           ))}
         </nav>
         <div className="hidden px-4 py-3 text-[11px] text-slate-600 md:block">
-          Fase 1 · local-first
+          Local-first · no authentication
         </div>
       </aside>
 
       <main className="min-w-0 flex-1 p-4 md:p-6">
         {apiState === "offline" ? (
           <div className="mb-4 rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-300">
-            No se puede conectar con la API. Inicia el backend en 127.0.0.1:8000.
+            Cannot connect to the API. Start the backend on 127.0.0.1:8000.
           </div>
         ) : null}
         <div aria-live="polite" className="mb-4 space-y-2 empty:hidden">
@@ -124,7 +124,7 @@ export default function Layout() {
               <span>{notice.message}</span>
               <button
                 type="button"
-                aria-label="Cerrar alerta"
+                aria-label="Dismiss alert"
                 onClick={() => dismiss(notice.id)}
                 className="shrink-0 opacity-70 hover:opacity-100"
               >

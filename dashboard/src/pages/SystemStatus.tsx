@@ -49,15 +49,15 @@ export default function SystemStatus() {
     <>
       <PageHeader
         title="System Status"
-        description="Estado en vivo de los servicios y registro de auditoría."
+        description="Live service status and audit log."
         actions={
           <Button onClick={refresh} disabled={health.loading || logs.loading}>
-            <RefreshCw size={14} /> Refrescar
+            <RefreshCw size={14} /> Refresh
           </Button>
         }
       />
 
-      <Card title="Servicios" className="mb-5">
+      <Card title="Services" className="mb-5">
         {health.error ? <ErrorBox message={health.error} onRetry={() => void health.reload()} /> : null}
         {!health.data && health.loading ? <Loading /> : null}
         {checks ? (
@@ -72,7 +72,7 @@ export default function SystemStatus() {
               </div>
             ))}
             <div className="rounded-md border border-slate-800 p-3 sm:col-span-2 xl:col-span-4">
-              <div className="mb-2 text-xs font-medium text-slate-500">Carpetas de storage</div>
+              <div className="mb-2 text-xs font-medium text-slate-500">Storage folders</div>
               <div className="flex flex-wrap gap-2">
                 {Object.entries(folders).map(([name, exists]) => (
                   <Badge key={name} tone={exists ? "green" : "red"}>
@@ -85,7 +85,7 @@ export default function SystemStatus() {
         ) : null}
         {health.data ? (
           <div className="border-t border-slate-800 px-4 py-2 text-xs text-slate-500">
-            Estado global: {health.data.status === "ok" ? "ok" : "degradado"}
+            Overall status: {health.data.status === "ok" ? "ok" : "degraded"}
           </div>
         ) : null}
       </Card>
@@ -94,11 +94,11 @@ export default function SystemStatus() {
         <div className="grid gap-2 border-b border-slate-800 p-3 sm:grid-cols-3">
           <select
             className={inputClass}
-            aria-label="Filtrar por nivel"
+            aria-label="Filter by level"
             value={level}
             onChange={(e) => setLevel(e.target.value as LogLevel | "")}
           >
-            <option value="">Todos los niveles</option>
+            <option value="">All levels</option>
             {LOG_LEVELS.map((l) => (
               <option key={l} value={l}>
                 {l}
@@ -107,25 +107,25 @@ export default function SystemStatus() {
           </select>
           <input
             className={inputClass}
-            placeholder="Componente (p. ej. job_service)"
-            aria-label="Filtrar por componente"
+            placeholder="Component (e.g. job_service)"
+            aria-label="Filter by component"
             value={component}
             onChange={(e) => setComponent(e.target.value)}
           />
         </div>
         {logs.error ? <ErrorBox message={logs.error} onRetry={() => void logs.reload()} /> : null}
         {!logs.data && logs.loading ? <Loading /> : null}
-        {logs.data && logs.data.length === 0 ? <Empty>Sin registros con estos filtros.</Empty> : null}
+        {logs.data && logs.data.length === 0 ? <Empty>No records match these filters.</Empty> : null}
         {logs.data && logs.data.length > 0 ? (
           <TableWrap>
             <thead>
               <tr>
-                <th className={thClass}>Fecha</th>
-                <th className={thClass}>Nivel</th>
-                <th className={thClass}>Evento</th>
-                <th className={thClass}>Componente</th>
-                <th className={thClass}>Entidad</th>
-                <th className={thClass}>Mensaje</th>
+                <th className={thClass}>Date</th>
+                <th className={thClass}>Level</th>
+                <th className={thClass}>Event</th>
+                <th className={thClass}>Component</th>
+                <th className={thClass}>Entity</th>
+                <th className={thClass}>Message</th>
               </tr>
             </thead>
             <tbody>

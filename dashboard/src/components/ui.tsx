@@ -131,7 +131,7 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 export function Loading() {
-  return <div className="px-4 py-8 text-center text-sm text-slate-500">Cargando…</div>;
+  return <div className="px-4 py-8 text-center text-sm text-slate-500">Loading…</div>;
 }
 
 export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
@@ -178,7 +178,7 @@ export function Modal({
           <h2 className="text-base font-semibold text-slate-100">{title}</h2>
           <button
             type="button"
-            aria-label="Cerrar"
+            aria-label="Close"
             onClick={onClose}
             className="rounded p-1 text-slate-400 hover:bg-slate-800"
           >
@@ -210,7 +210,7 @@ export function ConfirmModal({
     <Modal title={title} onClose={onCancel}>
       <p className="text-sm text-slate-300">{message}</p>
       <div className="mt-4 flex justify-end gap-2">
-        <Button onClick={onCancel}>Cancelar</Button>
+        <Button onClick={onCancel}>Cancel</Button>
         <Button variant="danger" onClick={onConfirm} disabled={busy}>
           {confirmLabel}
         </Button>
@@ -250,9 +250,9 @@ export function FormActions({
 }) {
   return (
     <div className="mt-4 flex justify-end gap-2">
-      <Button onClick={onCancel}>Cancelar</Button>
+      <Button onClick={onCancel}>Cancel</Button>
       <Button type="submit" variant="primary" disabled={busy}>
-        {busy ? "Guardando…" : submitLabel}
+        {busy ? "Saving…" : submitLabel}
       </Button>
     </div>
   );

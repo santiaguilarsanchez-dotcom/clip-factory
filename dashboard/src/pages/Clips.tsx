@@ -47,7 +47,7 @@ export default function Clips() {
   const channels = useFetch(() => api.get<Channel[]>("/channels", { limit: 500 }), []);
   const sources = useFetch(() => api.get<Source[]>("/sources", { limit: 500 }), []);
 
-  // Mientras haya clips renderizándose, refresca la lista sin recargar la página.
+  // While clips are rendering, refresh the list without reloading the page.
   const anyRendering = clips.data?.some((clip) => clip.status === "rendering") ?? false;
   const reloadClips = clips.reload;
   useEffect(() => {
@@ -65,7 +65,7 @@ export default function Clips() {
     setRendering(clip.id);
     try {
       await api.post<Job>(`/clips/${clip.id}/render`);
-      notify.success(`Render de "${clip.title}" encolado.`);
+      notify.success(`Render of "${clip.title}" enqueued.`);
     } catch (err) {
       notify.error(errorMessage(err));
     } finally {
@@ -78,10 +78,10 @@ export default function Clips() {
     <>
       <PageHeader
         title="Clips"
-        description="Candidatos a clip vertical 9:16. Todo clip renderizado pasa por revisión humana."
+        description="Vertical 9:16 clip candidates. Every rendered clip goes through human review."
         actions={
           <Button variant="primary" onClick={() => setCreating(true)}>
-            <Plus size={14} /> Nuevo clip
+            <Plus size={14} /> New clip
           </Button>
         }
       />
@@ -89,11 +89,11 @@ export default function Clips() {
         <div className="border-b border-slate-800 p-3 sm:max-w-xs">
           <select
             className={inputClass}
-            aria-label="Filtrar por estado"
+            aria-label="Filter by status"
             value={status}
             onChange={(e) => setStatus(e.target.value as ClipStatus | "")}
           >
-            <option value="">Todos los estados</option>
+            <option value="">All statuses</option>
             {CLIP_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {CLIP_STATUS_LABEL[s]}
@@ -103,16 +103,16 @@ export default function Clips() {
         </div>
         {clips.error ? <ErrorBox message={clips.error} onRetry={() => void clips.reload()} /> : null}
         {!clips.data && clips.loading ? <Loading /> : null}
-        {clips.data && clips.data.length === 0 ? <Empty>No hay clips con este filtro.</Empty> : null}
+        {clips.data && clips.data.length === 0 ? <Empty>No clips match this filter.</Empty> : null}
         {clips.data && clips.data.length > 0 ? (
           <TableWrap>
             <thead>
               <tr>
                 <th className={thClass}>Clip</th>
-                <th className={thClass}>Rango</th>
-                <th className={thClass}>Fuente</th>
-                <th className={thClass}>Canal</th>
-                <th className={thClass}>Estado</th>
+                <th className={thClass}>Range</th>
+                <th className={thClass}>Source</th>
+                <th className={thClass}>Channel</th>
+                <th className={thClass}>Status</th>
                 <th className={thClass} />
               </tr>
             </thead>
@@ -139,7 +139,7 @@ export default function Clips() {
                   <td className={`${tdClass} whitespace-nowrap text-right`}>
                     {clip.output_path ? (
                       <Button variant="ghost" onClick={() => setPreviewId(clip.id)}>
-                        <Eye size={14} /> Vista previa
+                        <Eye size={14} /> Preview
                       </Button>
                     ) : null}
                     {RENDERABLE.includes(clip.status) ? (
@@ -148,7 +148,7 @@ export default function Clips() {
                         disabled={rendering === clip.id}
                         onClick={() => void render(clip)}
                       >
-                        <Play size={14} /> {clip.status === "candidate" ? "Renderizar" : "Re-renderizar"}
+                        <Play size={14} /> {clip.status === "candidate" ? "Render" : "Re-render"}
                       </Button>
                     ) : null}
                   </td>
@@ -165,7 +165,7 @@ export default function Clips() {
           sources={sources.data ?? []}
           onClose={() => setCreating(false)}
           onSaved={async () => {
-            notify.success("Clip candidato creado.");
+            notify.success("Candidate clip created.");
             setCreating(false);
             await clips.reload();
           }}
@@ -218,7 +218,7 @@ function ClipForm({
     const startSec = Number(start);
     const endSec = Number(end);
     if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) {
-      setFormError("El fin debe ser mayor que el inicio (en segundos).");
+      setFormError("The end must be greater than the start (in seconds).");
       return;
     }
     setBusy(true);
@@ -242,18 +242,18 @@ function ClipForm({
   }
 
   return (
-    <Modal title="Nuevo clip candidato" onClose={onClose} wide>
+    <Modal title="New candidate clip" onClose={onClose} wide>
       <form onSubmit={(e) => void submit(e)} className="space-y-3">
         {formError ? (
           <div role="alert" className="rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-300">
             {formError}
           </div>
         ) : null}
-        <Field label="Título">
+        <Field label="Title">
           <input className={inputClass} required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Fuente">
+          <Field label="Source">
             <select
               className={inputClass}
               required
@@ -263,7 +263,7 @@ function ClipForm({
                 setTranscriptId("");
               }}
             >
-              <option value="">— Elige una fuente —</option>
+              <option value="">— Choose a source —</option>
               {sources
                 .filter((s) => s.status !== "archived")
                 .map((s) => (
@@ -273,9 +273,9 @@ function ClipForm({
                 ))}
             </select>
           </Field>
-          <Field label="Canal (opcional)" hint="Con canal, se valida que la plataforma esté permitida.">
+          <Field label="Channel (optional)" hint="With a channel, the platform is validated against the rights.">
             <select className={inputClass} value={channelId} onChange={(e) => setChannelId(e.target.value)}>
-              <option value="">— Sin canal —</option>
+              <option value="">— No channel —</option>
               {channels
                 .filter((c) => c.status !== "archived")
                 .map((c) => (
@@ -286,14 +286,14 @@ function ClipForm({
             </select>
           </Field>
         </div>
-        <Field label="Transcripción (opcional)" hint="Si la eliges, el clip llevará subtítulos quemados.">
+        <Field label="Transcript (optional)" hint="If you choose one, the clip gets burned-in subtitles.">
           <select
             className={inputClass}
             value={transcriptId}
             disabled={!sourceId}
             onChange={(e) => setTranscriptId(e.target.value)}
           >
-            <option value="">— Sin subtítulos —</option>
+            <option value="">— No subtitles —</option>
             {(transcripts.data ?? []).map((t) => (
               <option key={t.id} value={t.id}>
                 {t.model_name} · {t.language ?? "?"} · {t.full_text.slice(0, 50)}
@@ -302,17 +302,17 @@ function ClipForm({
           </select>
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Inicio (s)">
+          <Field label="Start (s)">
             <input className={inputClass} type="number" min={0} step={0.1} required value={start} onChange={(e) => setStart(e.target.value)} />
           </Field>
-          <Field label="Fin (s)">
+          <Field label="End (s)">
             <input className={inputClass} type="number" min={0} step={0.1} required value={end} onChange={(e) => setEnd(e.target.value)} />
           </Field>
         </div>
-        <Field label="Motivo editorial">
+        <Field label="Editorial reason">
           <textarea className={inputClass} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
         </Field>
-        <FormActions onCancel={onClose} submitLabel="Crear clip" busy={busy} />
+        <FormActions onCancel={onClose} submitLabel="Create clip" busy={busy} />
       </form>
     </Modal>
   );
@@ -347,7 +347,7 @@ function ClipPreview({
     }
   }
 
-  // El parámetro `v` evita que el navegador reutilice un video anterior tras re-renderizar.
+  // The `v` parameter stops the browser from reusing a previous video after re-rendering.
   const src = apiUrl(`/clips/${clip.id}/media?v=${encodeURIComponent(clip.updated_at)}`);
 
   return (
@@ -357,7 +357,7 @@ function ClipPreview({
           <Badge tone={CLIP_STATUS_TONE[clip.status]}>{CLIP_STATUS_LABEL[clip.status]}</Badge>
           <span className="text-xs text-slate-500">
             {fmtSeconds(clip.start_sec)}–{fmtSeconds(clip.end_sec)} · {clip.aspect_ratio}
-            {clip.subtitle_path ? " · con subtítulos" : ""}
+            {clip.subtitle_path ? " · with subtitles" : ""}
           </span>
         </div>
         <div className="mx-auto aspect-[9/16] max-h-[65vh] overflow-hidden rounded-md border border-slate-800 bg-black">
@@ -372,7 +372,7 @@ function ClipPreview({
         </div>
         {blocked ? (
           <div role="alert" className="rounded-md border border-amber-700 bg-amber-950/50 px-3 py-2 text-sm text-amber-200">
-            <div className="text-xs font-semibold uppercase tracking-wide">Acción bloqueada</div>
+            <div className="text-xs font-semibold uppercase tracking-wide">Action blocked</div>
             {blocked}
           </div>
         ) : null}
@@ -380,20 +380,20 @@ function ClipPreview({
           <Button
             variant="danger"
             disabled={busy || clip.status === "rejected"}
-            onClick={() => void decide("rejected", "Clip rechazado.")}
+            onClick={() => void decide("rejected", "Clip rejected.")}
           >
-            <X size={14} /> Rechazar
+            <X size={14} /> Reject
           </Button>
           <Button
             variant="primary"
             disabled={busy || clip.status === "approved"}
-            onClick={() => void decide("approved", "Clip aprobado.")}
+            onClick={() => void decide("approved", "Clip approved.")}
           >
-            <Check size={14} /> Aprobar
+            <Check size={14} /> Approve
           </Button>
         </div>
         <p className="text-xs text-slate-500">
-          Aprobar exige un permiso verificado y vigente (y plataforma permitida). La publicación sigue deshabilitada.
+          Approving requires verified, current rights (and an allowed platform). Publishing stays disabled.
         </p>
       </div>
     </Modal>

@@ -2,7 +2,7 @@ const BASE_URL = (
   import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000/api/v1"
 ).replace(/\/+$/, "");
 
-/** URL absoluta de un recurso de la API (p. ej. el video de un clip para <video>). */
+/** Absolute URL of an API resource (e.g. a clip video for <video>). */
 export function apiUrl(path: string): string {
   return `${BASE_URL}${path}`;
 }
@@ -30,7 +30,7 @@ function detailToMessage(detail: unknown): string | null {
     return (detail as ValidationItem[])
       .map((item) => {
         const field = (item.loc ?? []).filter((p) => p !== "body").join(".");
-        return field ? `${field}: ${item.msg ?? "valor inválido"}` : (item.msg ?? "valor inválido");
+        return field ? `${field}: ${item.msg ?? "invalid value"}` : (item.msg ?? "invalid value");
       })
       .join(" · ");
   }
@@ -45,7 +45,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       message = detailToMessage((body as { detail: unknown }).detail) ?? message;
     }
   } catch {
-    message = `${message} (${response.statusText || "sin detalle"})`;
+    message = `${message} (${response.statusText || "no detail"})`;
   }
   return new ApiError(response.status, message);
 }
@@ -69,7 +69,7 @@ async function request<T>(
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
   } catch {
-    throw new ApiError(0, "No se pudo conectar con la API. ¿Está el backend en ejecución?");
+    throw new ApiError(0, "Could not connect to the API. Is the backend running?");
   }
   if (!response.ok) throw await toApiError(response);
   return (await response.json()) as T;
@@ -82,5 +82,5 @@ export const api = {
 };
 
 export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Error desconocido";
+  return error instanceof Error ? error.message : "Unknown error";
 }

@@ -52,10 +52,10 @@ export default function Jobs() {
     <>
       <PageHeader
         title="Jobs"
-        description="Trabajos de procesamiento. En la Fase 1 la publicación real está deshabilitada."
+        description="Processing jobs. Real publishing is disabled by design."
         actions={
           <Button variant="primary" onClick={() => setCreating(true)}>
-            <Plus size={14} /> Nuevo trabajo de prueba
+            <Plus size={14} /> New test job
           </Button>
         }
       />
@@ -63,11 +63,11 @@ export default function Jobs() {
         <div className="border-b border-slate-800 p-3 sm:max-w-xs">
           <select
             className={inputClass}
-            aria-label="Filtrar por estado"
+            aria-label="Filter by status"
             value={status}
             onChange={(e) => setStatus(e.target.value as JobStatus | "")}
           >
-            <option value="">Todos los estados</option>
+            <option value="">All statuses</option>
             {JOB_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {s}
@@ -77,18 +77,18 @@ export default function Jobs() {
         </div>
         {jobs.error ? <ErrorBox message={jobs.error} onRetry={() => void jobs.reload()} /> : null}
         {!jobs.data && jobs.loading ? <Loading /> : null}
-        {jobs.data && jobs.data.length === 0 ? <Empty>No hay trabajos con este filtro.</Empty> : null}
+        {jobs.data && jobs.data.length === 0 ? <Empty>No jobs match this filter.</Empty> : null}
         {jobs.data && jobs.data.length > 0 ? (
           <TableWrap>
             <thead>
               <tr>
                 <th className={thClass}>ID</th>
-                <th className={thClass}>Tipo</th>
-                <th className={thClass}>Estado</th>
-                <th className={thClass}>Progreso</th>
-                <th className={thClass}>Canal</th>
-                <th className={thClass}>Fuente</th>
-                <th className={`${thClass} hidden xl:table-cell`}>Creado</th>
+                <th className={thClass}>Type</th>
+                <th className={thClass}>Status</th>
+                <th className={thClass}>Progress</th>
+                <th className={thClass}>Channel</th>
+                <th className={thClass}>Source</th>
+                <th className={`${thClass} hidden xl:table-cell`}>Created</th>
               </tr>
             </thead>
             <tbody>
@@ -137,7 +137,7 @@ export default function Jobs() {
           sources={sources.data ?? []}
           onClose={() => setCreating(false)}
           onSaved={async () => {
-            notify.success("Trabajo de prueba creado.");
+            notify.success("Test job created.");
             setCreating(false);
             await jobs.reload();
           }}
@@ -207,7 +207,7 @@ function JobForm({
   }
 
   return (
-    <Modal title="Nuevo trabajo de prueba" onClose={onClose}>
+    <Modal title="New test job" onClose={onClose}>
       <form onSubmit={(e) => void submit(e)} className="space-y-3">
         {formError ? (
           <div role="alert" className="rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-300">
@@ -215,7 +215,7 @@ function JobForm({
           </div>
         ) : null}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Tipo">
+          <Field label="Type">
             <select className={inputClass} value={jobType} onChange={(e) => setJobType(e.target.value as JobType)}>
               {JOB_TYPES.map((t) => (
                 <option key={t} value={t}>
@@ -224,13 +224,13 @@ function JobForm({
               ))}
             </select>
           </Field>
-          <Field label="Prioridad (1-10)">
+          <Field label="Priority (1-10)">
             <input className={inputClass} type="number" min={1} max={10} value={priority} onChange={(e) => setPriority(Number(e.target.value))} />
           </Field>
         </div>
-        <Field label="Canal">
+        <Field label="Channel">
           <select className={inputClass} value={channelId} onChange={(e) => setChannelId(e.target.value)}>
-            <option value="">— Sin canal —</option>
+            <option value="">— No channel —</option>
             {channels
               .filter((c) => c.status !== "archived")
               .map((c) => (
@@ -240,9 +240,9 @@ function JobForm({
               ))}
           </select>
         </Field>
-        <Field label="Fuente" hint="Los trabajos con fuente requieren un Rights verificado y vigente para avanzar.">
+        <Field label="Source" hint="Jobs with a source need verified, current Rights to advance.">
           <select className={inputClass} value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
-            <option value="">— Sin fuente —</option>
+            <option value="">— No source —</option>
             {sources
               .filter((s) => s.status !== "archived")
               .map((s) => (
@@ -252,7 +252,7 @@ function JobForm({
               ))}
           </select>
         </Field>
-        <FormActions onCancel={onClose} submitLabel="Crear trabajo" busy={busy} />
+        <FormActions onCancel={onClose} submitLabel="Create job" busy={busy} />
       </form>
     </Modal>
   );
@@ -299,30 +299,30 @@ function JobDetail({
     if (target === "error" && errorText.trim()) body.error_message = errorText.trim();
     void run(
       () => api.patch<Job>(`/jobs/${job.id}/status`, body),
-      `Estado cambiado a "${target}".`,
+      `Status changed to "${target}".`,
     );
   }
 
   function simulate() {
     void run(
       () => api.post<Job>(`/jobs/${job.id}/simulate`),
-      "Simulación segura iniciada (sin FFmpeg ni servicios externos).",
+      "Safe simulation started (no FFmpeg or external services).",
     );
   }
 
   const rows: [string, string][] = [
-    ["Tipo", job.job_type],
-    ["Prioridad", String(job.priority)],
-    ["Canal", channelName],
-    ["Fuente", sourceName],
-    ["Creado", fmtDate(job.created_at)],
-    ["Actualizado", fmtDate(job.updated_at)],
-    ["Iniciado", fmtDate(job.started_at)],
-    ["Completado", fmtDate(job.completed_at)],
+    ["Type", job.job_type],
+    ["Priority", String(job.priority)],
+    ["Channel", channelName],
+    ["Source", sourceName],
+    ["Created", fmtDate(job.created_at)],
+    ["Updated", fmtDate(job.updated_at)],
+    ["Started", fmtDate(job.started_at)],
+    ["Completed", fmtDate(job.completed_at)],
   ];
 
   return (
-    <Modal title={`Trabajo ${job.id.slice(0, 8)}`} onClose={onClose} wide>
+    <Modal title={`Job ${job.id.slice(0, 8)}`} onClose={onClose} wide>
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-3">
           <Badge tone={JOB_STATUS_TONE[job.status]}>{job.status}</Badge>
@@ -332,7 +332,7 @@ function JobDetail({
 
         {job.error_message ? (
           <div role="alert" className="rounded-md border border-red-800 bg-red-950/50 px-3 py-2 text-sm text-red-200">
-            <div className="text-xs font-semibold uppercase tracking-wide text-red-400">Error del trabajo</div>
+            <div className="text-xs font-semibold uppercase tracking-wide text-red-400">Job error</div>
             {job.error_message}
           </div>
         ) : null}
@@ -352,7 +352,7 @@ function JobDetail({
         </div>
 
         <div className="rounded-md border border-slate-800 p-3">
-          <div className="mb-2 text-sm font-semibold text-slate-200">Acciones</div>
+          <div className="mb-2 text-sm font-semibold text-slate-200">Actions</div>
           {blocked ? (
             <div
               role="alert"
@@ -363,30 +363,30 @@ function JobDetail({
               }`}
             >
               <div className="text-xs font-semibold uppercase tracking-wide">
-                {blocked.status === 409 ? "Acción bloqueada (409 Conflict)" : `Error ${blocked.status || ""}`}
+                {blocked.status === 409 ? "Action blocked (409 Conflict)" : `Error ${blocked.status || ""}`}
               </div>
               {blocked.message}
             </div>
           ) : null}
           <div className="mb-3">
             <Button onClick={simulate} disabled={busy || job.status !== "received"}>
-              <Play size={14} /> Simular
+              <Play size={14} /> Simulate
             </Button>
             {job.status !== "received" ? (
-              <span className="ml-2 text-xs text-slate-500">Solo disponible en estado received.</span>
+              <span className="ml-2 text-xs text-slate-500">Only available in status received.</span>
             ) : null}
           </div>
           <div className="grid gap-2 sm:grid-cols-[1fr_6rem_auto]">
             <select
               className={inputClass}
-              aria-label="Nuevo estado"
+              aria-label="New status"
               value={target}
               onChange={(e) => setTarget(e.target.value as JobStatus)}
             >
               {JOB_STATUSES.filter((s) => s !== job.status).map((s) => (
                 <option key={s} value={s}>
                   {s}
-                  {s === "published" ? " (bloqueado en Fase 1)" : ""}
+                  {s === "published" ? " (blocked: publishing is disabled)" : ""}
                 </option>
               ))}
             </select>
@@ -396,19 +396,19 @@ function JobDetail({
               min={0}
               max={100}
               placeholder="% prog."
-              aria-label="Progreso"
+              aria-label="Progress"
               value={progress}
               onChange={(e) => setProgress(e.target.value)}
             />
             <Button variant="primary" onClick={applyTransition} disabled={busy}>
-              Cambiar estado
+              Change status
             </Button>
           </div>
           {target === "error" ? (
             <input
               className={`${inputClass} mt-2`}
-              placeholder="Mensaje de error"
-              aria-label="Mensaje de error"
+              placeholder="Error message"
+              aria-label="Error message"
               value={errorText}
               onChange={(e) => setErrorText(e.target.value)}
             />

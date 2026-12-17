@@ -55,9 +55,9 @@ import type { ChannelPlatform } from "../api/types";
 type Tab = "sources" | "rights";
 
 const SOURCE_TYPE_LABEL: Record<SourceType, string> = {
-  local_file: "Archivo local",
-  creator_delivery: "Entrega del creador",
-  authorized_url: "URL autorizada",
+  local_file: "Local file",
+  creator_delivery: "Creator delivery",
+  authorized_url: "Authorized URL",
   demo: "Demo",
 };
 
@@ -67,13 +67,13 @@ export default function Sources() {
     <>
       <PageHeader
         title="Sources"
-        description="Catálogo de fuentes y autorizaciones (Rights) que las respaldan."
+        description="Catalog of sources and the authorizations (Rights) that back them."
       />
       <div className="mb-4 flex gap-1 border-b border-slate-800" role="tablist">
         {(
           [
-            ["sources", "Fuentes"],
-            ["rights", "Autorizaciones / Rights"],
+            ["sources", "Sources"],
+            ["rights", "Rights"],
           ] as [Tab, string][]
         ).map(([id, label]) => (
           <button
@@ -97,7 +97,7 @@ export default function Sources() {
   );
 }
 
-// ---------------------------------------------------------------- Fuentes
+// ---------------------------------------------------------------- Sources
 function SourcesTab() {
   const notify = useNotify();
   const [q, setQ] = useState("");
@@ -124,7 +124,7 @@ function SourcesTab() {
     setBusy(true);
     try {
       await api.post(`/sources/${archiving.id}/archive`);
-      notify.success(`Fuente "${archiving.name}" archivada.`);
+      notify.success(`Source "${archiving.name}" archived.`);
       setArchiving(null);
       await reload();
     } catch (err) {
@@ -138,28 +138,28 @@ function SourcesTab() {
   return (
     <>
       <Card
-        title="Fuentes"
+        title="Sources"
         action={
           <Button variant="primary" onClick={() => setEditing("new")}>
-            <Plus size={14} /> Nueva fuente
+            <Plus size={14} /> New source
           </Button>
         }
       >
         <div className="grid gap-2 border-b border-slate-800 p-3 sm:grid-cols-3">
           <input
             className={inputClass}
-            placeholder="Buscar por nombre o creador…"
-            aria-label="Buscar fuentes"
+            placeholder="Search by name or creator…"
+            aria-label="Search sources"
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
           <select
             className={inputClass}
-            aria-label="Filtrar por tipo"
+            aria-label="Filter by type"
             value={sourceType}
             onChange={(e) => setSourceType(e.target.value as SourceType | "")}
           >
-            <option value="">Todos los tipos</option>
+            <option value="">All types</option>
             {SOURCE_TYPES.map((t) => (
               <option key={t} value={t}>
                 {SOURCE_TYPE_LABEL[t]}
@@ -168,11 +168,11 @@ function SourcesTab() {
           </select>
           <select
             className={inputClass}
-            aria-label="Filtrar por estado"
+            aria-label="Filter by status"
             value={status}
             onChange={(e) => setStatus(e.target.value as SourceStatus | "")}
           >
-            <option value="">Todos los estados</option>
+            <option value="">All statuses</option>
             {SOURCE_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {SOURCE_STATUS_LABEL[s]}
@@ -182,16 +182,16 @@ function SourcesTab() {
         </div>
         {error ? <ErrorBox message={error} onRetry={() => void reload()} /> : null}
         {!data && loading ? <Loading /> : null}
-        {data && data.length === 0 ? <Empty>No hay fuentes con estos filtros.</Empty> : null}
+        {data && data.length === 0 ? <Empty>No sources match these filters.</Empty> : null}
         {data && data.length > 0 ? (
           <TableWrap>
             <thead>
               <tr>
-                <th className={thClass}>Fuente</th>
-                <th className={thClass}>Tipo</th>
-                <th className={thClass}>Autorización</th>
-                <th className={thClass}>Estado</th>
-                <th className={thClass}>Archivo</th>
+                <th className={thClass}>Source</th>
+                <th className={thClass}>Type</th>
+                <th className={thClass}>Authorization</th>
+                <th className={thClass}>Status</th>
+                <th className={thClass}>File</th>
                 <th className={thClass} />
               </tr>
             </thead>
@@ -224,11 +224,11 @@ function SourcesTab() {
                     </td>
                     <td className={`${tdClass} whitespace-nowrap text-right`}>
                       <Button variant="ghost" onClick={() => setEditing(source)}>
-                        <Pencil size={14} /> Editar
+                        <Pencil size={14} /> Edit
                       </Button>
                       {source.status !== "archived" ? (
                         <Button variant="ghost" onClick={() => setArchiving(source)}>
-                          <Archive size={14} /> Archivar
+                          <Archive size={14} /> Archive
                         </Button>
                       ) : null}
                     </td>
@@ -253,9 +253,9 @@ function SourcesTab() {
       ) : null}
       {archiving ? (
         <ConfirmModal
-          title="Archivar fuente"
-          message={`¿Archivar "${archiving.name}"? Es un archivado lógico: la fuente no se borra.`}
-          confirmLabel="Archivar"
+          title="Archive source"
+          message={`Archive "${archiving.name}"? This is a soft archive: the source is not deleted.`}
+          confirmLabel="Archive"
           busy={busy}
           onConfirm={() => void archive()}
           onCancel={() => setArchiving(null)}
@@ -303,7 +303,7 @@ function SourceForm({
           status,
         };
         await api.patch<Source>(`/sources/${source.id}`, body);
-        await onSaved(`Fuente "${name}" actualizada.`);
+        await onSaved(`Source "${name}" updated.`);
       } else {
         const body: SourceCreate = {
           name,
@@ -316,7 +316,7 @@ function SourceForm({
           status: status === "archived" ? "registered" : status,
         };
         await api.post<Source>("/sources", body);
-        await onSaved(`Fuente "${name}" creada.`);
+        await onSaved(`Source "${name}" created.`);
       }
     } catch (err) {
       setFormError(errorMessage(err));
@@ -325,18 +325,18 @@ function SourceForm({
   }
 
   return (
-    <Modal title={source ? "Editar fuente" : "Nueva fuente"} onClose={onClose} wide>
+    <Modal title={source ? "Edit source" : "New source"} onClose={onClose} wide>
       <form onSubmit={(e) => void submit(e)} className="space-y-3">
         {formError ? (
           <div role="alert" className="rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-300">
             {formError}
           </div>
         ) : null}
-        <Field label="Nombre">
+        <Field label="Name">
           <input className={inputClass} required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Tipo">
+          <Field label="Type">
             <select className={inputClass} value={sourceType} onChange={(e) => setSourceType(e.target.value as SourceType)}>
               {SOURCE_TYPES.map((t) => (
                 <option key={t} value={t}>
@@ -345,32 +345,32 @@ function SourceForm({
               ))}
             </select>
           </Field>
-          <Field label="Creador">
+          <Field label="Creator">
             <input className={inputClass} required maxLength={200} value={creator} onChange={(e) => setCreator(e.target.value)} />
           </Field>
         </div>
         <Field
-          label="Ruta de archivo (relativa al storage)"
-          hint="Ejemplo: incoming/entrevista.mp4. Si el archivo existe se calcula su SHA-256 y tamaño."
+          label="File path (relative to storage)"
+          hint="Example: incoming/interview.mp4. If the file exists, its SHA-256 and size are computed."
         >
-          <input className={inputClass} maxLength={1000} placeholder="incoming/archivo.mp4" value={filePath} onChange={(e) => setFilePath(e.target.value)} />
+          <input className={inputClass} maxLength={1000} placeholder="incoming/video.mp4" value={filePath} onChange={(e) => setFilePath(e.target.value)} />
         </Field>
-        <Field label="URL autorizada" hint="Solo http(s).">
+        <Field label="Authorized URL" hint="http(s) only.">
           <input className={inputClass} type="url" maxLength={2000} value={allowedUrl} onChange={(e) => setAllowedUrl(e.target.value)} />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Autorización (Rights)">
+          <Field label="Authorization (Rights)">
             <select className={inputClass} value={rightsId} onChange={(e) => setRightsId(e.target.value)}>
-              <option value="">— Sin permiso asignado —</option>
+              <option value="">— No rights assigned —</option>
               {(rights.data ?? []).map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.holder_name} · {VERIFICATION_LABEL[r.verification_status]}
-                  {r.is_currently_valid ? " (vigente)" : ""}
+                  {r.is_currently_valid ? " (current)" : ""}
                 </option>
               ))}
             </select>
           </Field>
-          <Field label="Estado">
+          <Field label="Status">
             <select className={inputClass} value={status} onChange={(e) => setStatus(e.target.value as SourceStatus)}>
               {SOURCE_STATUSES.filter((s) => source !== null || s !== "archived").map((s) => (
                 <option key={s} value={s}>
@@ -380,10 +380,10 @@ function SourceForm({
             </select>
           </Field>
         </div>
-        <Field label="Descripción">
+        <Field label="Description">
           <textarea className={inputClass} rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
-        <FormActions onCancel={onClose} submitLabel={source ? "Guardar cambios" : "Crear fuente"} busy={busy} />
+        <FormActions onCancel={onClose} submitLabel={source ? "Save changes" : "Create source"} busy={busy} />
       </form>
     </Modal>
   );
@@ -402,21 +402,21 @@ function RightsTab() {
   return (
     <>
       <Card
-        title="Autorizaciones / Rights"
+        title="Rights"
         action={
           <Button variant="primary" onClick={() => setEditing("new")}>
-            <Plus size={14} /> Nueva autorización
+            <Plus size={14} /> New authorization
           </Button>
         }
       >
         <div className="border-b border-slate-800 p-3 sm:max-w-xs">
           <select
             className={inputClass}
-            aria-label="Filtrar por verificación"
+            aria-label="Filter by verification"
             value={status}
             onChange={(e) => setStatus(e.target.value as VerificationStatus | "")}
           >
-            <option value="">Todos los estados</option>
+            <option value="">All statuses</option>
             {VERIFICATION_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {VERIFICATION_LABEL[s]}
@@ -426,19 +426,19 @@ function RightsTab() {
         </div>
         {error ? <ErrorBox message={error} onRetry={() => void reload()} /> : null}
         {!data && loading ? <Loading /> : null}
-        {data && data.length === 0 ? <Empty>No hay autorizaciones registradas.</Empty> : null}
+        {data && data.length === 0 ? <Empty>No authorizations registered.</Empty> : null}
         {data && data.length > 0 ? (
           <TableWrap>
             <thead>
               <tr>
-                <th className={thClass}>Titular</th>
-                <th className={thClass}>Evidencia</th>
-                <th className={thClass}>Alcance</th>
-                <th className={`${thClass} hidden xl:table-cell`}>Plataformas</th>
-                <th className={`${thClass} hidden xl:table-cell`}>Comercial</th>
-                <th className={thClass}>Vigencia</th>
-                <th className={thClass}>Verificación</th>
-                <th className={thClass}>Vigente hoy</th>
+                <th className={thClass}>Holder</th>
+                <th className={thClass}>Evidence</th>
+                <th className={thClass}>Scope</th>
+                <th className={`${thClass} hidden xl:table-cell`}>Platforms</th>
+                <th className={`${thClass} hidden xl:table-cell`}>Commercial</th>
+                <th className={thClass}>Validity</th>
+                <th className={thClass}>Verification</th>
+                <th className={thClass}>Valid today</th>
                 <th className={thClass} />
               </tr>
             </thead>
@@ -456,7 +456,7 @@ function RightsTab() {
                   <td className={`${tdClass} max-w-[16rem] text-xs`}>
                     {item.scope}
                     {item.restrictions ? (
-                      <div className="mt-1 text-amber-400/80">Restricciones: {item.restrictions}</div>
+                      <div className="mt-1 text-amber-400/80">Restrictions: {item.restrictions}</div>
                     ) : null}
                   </td>
                   <td className={`${tdClass} hidden text-xs xl:table-cell`}>
@@ -470,7 +470,7 @@ function RightsTab() {
                     {item.commercial_use_allowed === null
                       ? "—"
                       : item.commercial_use_allowed
-                        ? "Sí"
+                        ? "Yes"
                         : "No"}
                   </td>
                   <td className={`${tdClass} whitespace-nowrap text-xs text-slate-400`}>
@@ -484,12 +484,12 @@ function RightsTab() {
                   </td>
                   <td className={tdClass}>
                     <Badge tone={item.is_currently_valid ? "green" : "red"}>
-                      {item.is_currently_valid ? "Sí" : "No"}
+                      {item.is_currently_valid ? "Yes" : "No"}
                     </Badge>
                   </td>
                   <td className={`${tdClass} text-right`}>
                     <Button variant="ghost" onClick={() => setEditing(item)}>
-                      <Pencil size={14} /> Editar
+                      <Pencil size={14} /> Edit
                     </Button>
                   </td>
                 </tr>
@@ -562,10 +562,10 @@ function RightsForm({
     try {
       if (rights) {
         await api.patch<Rights>(`/rights/${rights.id}`, body);
-        await onSaved(`Autorización de "${holder}" actualizada.`);
+        await onSaved(`Authorization for "${holder}" updated.`);
       } else {
         await api.post<Rights>("/rights", body);
-        await onSaved(`Autorización de "${holder}" creada.`);
+        await onSaved(`Authorization for "${holder}" created.`);
       }
     } catch (err) {
       setFormError(errorMessage(err));
@@ -574,7 +574,7 @@ function RightsForm({
   }
 
   return (
-    <Modal title={rights ? "Editar autorización" : "Nueva autorización"} onClose={onClose} wide>
+    <Modal title={rights ? "Edit authorization" : "New authorization"} onClose={onClose} wide>
       <form onSubmit={(e) => void submit(e)} className="space-y-3">
         {formError ? (
           <div role="alert" className="rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-300">
@@ -582,18 +582,18 @@ function RightsForm({
           </div>
         ) : null}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Titular">
+          <Field label="Holder">
             <input className={inputClass} required maxLength={200} value={holder} onChange={(e) => setHolder(e.target.value)} />
           </Field>
-          <Field label="Referencia de evidencia" hint="Contrato, correo o documento. Sin secretos.">
+          <Field label="Evidence reference" hint="Contract, email or document. No secrets.">
             <input className={inputClass} required maxLength={500} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
           </Field>
         </div>
-        <Field label="Alcance">
+        <Field label="Scope">
           <textarea className={inputClass} required rows={2} value={scope} onChange={(e) => setScope(e.target.value)} />
         </Field>
         <fieldset>
-          <legend className="mb-1 text-xs font-medium text-slate-400">Plataformas permitidas</legend>
+          <legend className="mb-1 text-xs font-medium text-slate-400">Allowed platforms</legend>
           <div className="flex flex-wrap gap-3">
             {CHANNEL_PLATFORMS.map((platform) => (
               <label key={platform} className="flex items-center gap-1.5 text-sm">
@@ -608,14 +608,14 @@ function RightsForm({
           </div>
         </fieldset>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Uso comercial">
+          <Field label="Commercial use">
             <select className={inputClass} value={commercial} onChange={(e) => setCommercial(e.target.value)}>
-              <option value="">No especificado</option>
-              <option value="true">Permitido</option>
-              <option value="false">No permitido</option>
+              <option value="">Not specified</option>
+              <option value="true">Allowed</option>
+              <option value="false">Not allowed</option>
             </select>
           </Field>
-          <Field label="Verificación">
+          <Field label="Verification">
             <select className={inputClass} value={verification} onChange={(e) => setVerification(e.target.value as VerificationStatus)}>
               {VERIFICATION_STATUSES.map((s) => (
                 <option key={s} value={s}>
@@ -624,17 +624,17 @@ function RightsForm({
               ))}
             </select>
           </Field>
-          <Field label="Vigente desde">
+          <Field label="Valid from">
             <input className={inputClass} type="datetime-local" value={validFrom} onChange={(e) => setValidFrom(e.target.value)} />
           </Field>
-          <Field label="Vigente hasta">
+          <Field label="Valid until">
             <input className={inputClass} type="datetime-local" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
           </Field>
         </div>
-        <Field label="Restricciones">
+        <Field label="Restrictions">
           <textarea className={inputClass} rows={2} value={restrictions} onChange={(e) => setRestrictions(e.target.value)} />
         </Field>
-        <FormActions onCancel={onClose} submitLabel={rights ? "Guardar cambios" : "Crear autorización"} busy={busy} />
+        <FormActions onCancel={onClose} submitLabel={rights ? "Save changes" : "Create authorization"} busy={busy} />
       </form>
     </Modal>
   );

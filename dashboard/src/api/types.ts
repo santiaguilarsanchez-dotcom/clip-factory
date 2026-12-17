@@ -1,4 +1,4 @@
-// Tipos que reflejan exactamente los schemas Pydantic de backend/app/schemas.
+// Types that mirror the Pydantic schemas in backend/app/schemas exactly.
 
 export type ChannelPlatform = "youtube_shorts" | "tiktok" | "instagram_reels" | "other";
 export type ChannelStatus = "active" | "paused" | "archived";
@@ -266,6 +266,18 @@ export interface StorageFolderUsage {
   bytes: number;
 }
 
+export interface MediaToolStatus {
+  available: boolean;
+  version: string | null;
+}
+
+export interface WhisperSettings {
+  model: string;
+  device: string;
+  compute_type: string;
+  cuda_runtime_installed: boolean;
+}
+
 export interface AppSettings {
   app_name: string;
   app_env: string;
@@ -273,6 +285,10 @@ export interface AppSettings {
   api_host: string;
   api_port: number;
   cors_origins: string[];
+  job_dispatcher_mode: string;
+  media_tools: Record<string, MediaToolStatus>;
+  video_encoder: string;
+  whisper: WhisperSettings;
   database: { host: string; port: number; name: string };
   redis: { host: string; port: number };
   storage: {

@@ -48,6 +48,6 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
 
 export function useNotify(): NotifyApi {
   const context = useContext(NotifyContext);
-  if (!context) throw new Error("useNotify requiere NotifyProvider");
+  if (!context) throw new Error("useNotify requires NotifyProvider");
   return context;
 }

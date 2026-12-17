@@ -21,7 +21,7 @@ export default function App() {
         <Route path="status" element={<SystemStatus />} />
         <Route
           path="*"
-          element={<p className="text-sm text-slate-400">Página no encontrada.</p>}
+          element={<p className="text-sm text-slate-400">Page not found.</p>}
         />
       </Route>
     </Routes>

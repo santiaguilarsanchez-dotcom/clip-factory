@@ -20,10 +20,10 @@ export default function Overview() {
     <>
       <PageHeader
         title="Overview"
-        description="Resumen general de CLIP FACTORY."
+        description="General overview of CLIP FACTORY."
         actions={
           <Button onClick={() => void reload()} disabled={loading}>
-            <RefreshCw size={14} /> Actualizar
+            <RefreshCw size={14} /> Refresh
           </Button>
         }
       />
@@ -54,19 +54,19 @@ function OverviewBody({ data }: { data: { overview: OverviewData; sources: Sourc
     <div className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi
-          label="Canales"
+          label="Channels"
           value={overview.channels.active}
-          detail={`activos · ${overview.channels.archived} archivados · ${overview.channels.paused} pausados`}
+          detail={`active · ${overview.channels.archived} archived · ${overview.channels.paused} paused`}
         />
         <Kpi
-          label="Fuentes"
+          label="Sources"
           value={totalSources}
-          detail={`${overview.sources_by_status.blocked} bloqueadas · ${unauthorized} sin permiso vigente`}
+          detail={`${overview.sources_by_status.blocked} blocked · ${unauthorized} without current rights`}
         />
         <Kpi
-          label="Trabajos"
+          label="Jobs"
           value={pending}
-          detail={`pendientes · ${completed} completados · ${jobs.error} con error`}
+          detail={`pending · ${completed} completed · ${jobs.error} with errors`}
         />
         <Card className="p-4">
           <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
@@ -85,18 +85,18 @@ function OverviewBody({ data }: { data: { overview: OverviewData; sources: Sourc
         </Card>
       </div>
 
-      <Card title="Últimos logs de auditoría">
+      <Card title="Latest audit logs">
         {overview.recent_logs.length === 0 ? (
-          <Empty>Sin registros todavía.</Empty>
+          <Empty>No records yet.</Empty>
         ) : (
           <TableWrap>
             <thead>
               <tr>
-                <th className={thClass}>Fecha</th>
-                <th className={thClass}>Nivel</th>
-                <th className={thClass}>Evento</th>
-                <th className={thClass}>Componente</th>
-                <th className={thClass}>Mensaje</th>
+                <th className={thClass}>Date</th>
+                <th className={thClass}>Level</th>
+                <th className={thClass}>Event</th>
+                <th className={thClass}>Component</th>
+                <th className={thClass}>Message</th>
               </tr>
             </thead>
             <tbody>
