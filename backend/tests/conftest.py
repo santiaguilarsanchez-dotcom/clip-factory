@@ -1,19 +1,31 @@
 """Fixtures: cada prueba corre en una transacción exterior que siempre se revierte."""
 
+import os
 from contextlib import nullcontext
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.database import engine, get_db
 from app.main import app
 from app.services.job_dispatcher import BackgroundTaskJobDispatcher, get_job_dispatcher
 
+# libpq honors this: fail in seconds, not minutes, when PostgreSQL is down.
+os.environ.setdefault("PGCONNECT_TIMEOUT", "5")
+
 
 @pytest.fixture
 def db_session():
-    connection = engine.connect()
+    try:
+        connection = engine.connect()
+    except OperationalError as exc:
+        pytest.exit(
+            "PostgreSQL is unreachable. Start it with: docker compose -f "
+            f"infrastructure/docker-compose.yml --env-file .env up -d ({exc.orig})",
+            returncode=2,
+        )
     outer = connection.begin()
     session = Session(
         bind=connection,

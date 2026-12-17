@@ -24,11 +24,19 @@ VIDEO_FILTER = (
     f"crop={TARGET_WIDTH}:{TARGET_HEIGHT}"
 )
 AUDIO_FILTER = "loudnorm=I=-14:TP=-1.5:LRA=11"
-# Estilo limpio y legible: blanco con contorno negro, centrado en el tercio inferior.
-SUBTITLE_STYLE = (
-    "FontName=Arial,FontSize=12,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
-    "BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=60"
-)
+
+
+def subtitle_style() -> str:
+    """ASS `force_style`: white text with a black outline, bottom-centered. Font and size come
+    from settings (SUBTITLE_FONT, SUBTITLE_FONT_SIZE)."""
+    s = get_settings()
+    return (
+        f"FontName={s.subtitle_font},FontSize={s.subtitle_font_size},Bold=1,"
+        "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
+        "BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=60"
+    )
+
+
 _SAFE_REL_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
 
 
@@ -108,7 +116,7 @@ def build_ffmpeg_args(
     if subtitle_rel:
         if not _SAFE_REL_PATH.match(subtitle_rel):
             raise MediaProcessingError("Ruta de subtítulos no válida")
-        video_filter += f",subtitles='{subtitle_rel}':force_style='{SUBTITLE_STYLE}'"
+        video_filter += f",subtitles='{subtitle_rel}':force_style='{subtitle_style()}'"
     args = [
         ffmpeg,
         "-hide_banner",

@@ -121,6 +121,29 @@ def test_ffmpeg_args_with_audio_subtitles_and_nvenc():
     assert args[args.index("-movflags") + 1] == "+faststart" and args[-1] == "processing/j.mp4"
 
 
+def test_subtitle_style_uses_configured_font_and_size(monkeypatch):
+    custom = get_settings().model_copy(
+        update={"subtitle_font": "DejaVu Sans", "subtitle_font_size": 20}
+    )
+    monkeypatch.setattr(clip_render_service, "get_settings", lambda: custom)
+    style = clip_render_service.subtitle_style()
+    assert style.startswith("FontName=DejaVu Sans,FontSize=20,")
+    vf = args_for()[args_for().index("-vf") + 1]
+    assert "force_style='FontName=DejaVu Sans,FontSize=20," in vf
+
+
+@pytest.mark.parametrize("font", ["Arial',x", "a:b", "a,b", "a\\b", "", "x" * 101])
+def test_subtitle_font_rejects_filter_injection(font):
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            postgres_db="x",
+            postgres_user="x",
+            postgres_password="x",
+            subtitle_font=font,
+        )
+
+
 def test_ffmpeg_args_libx264_without_audio_or_subtitles():
     args = args_for(encoder="libx264", has_audio=False, subtitle_rel=None)
     assert "-an" in args and "-af" not in args and "-c:a" not in args

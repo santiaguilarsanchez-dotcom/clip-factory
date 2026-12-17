@@ -21,7 +21,7 @@ class _RedactFilter(logging.Filter):
 
 def configure_logging(level: str = "INFO", stream: TextIO | None = None) -> None:
     """Logging a consola. `stream=sys.stderr` es obligatorio en servidores MCP por stdio."""
-    handler = logging.StreamHandler(stream or sys.stdout)
+    handler = logging.StreamHandler(stream or sys.stderr)  # stdout belongs to MCP stdio
     handler.setFormatter(
         logging.Formatter(
             "ts=%(asctime)s level=%(levelname)s logger=%(name)s msg=%(message)s",

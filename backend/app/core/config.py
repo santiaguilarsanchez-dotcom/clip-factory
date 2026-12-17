@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     # auto: intenta h264_nvenc (GPU NVIDIA) y cae a libx264 (CPU) si falla.
     ffmpeg_video_encoder: Literal["auto", "h264_nvenc", "libx264"] = "auto"
 
+    # Burned-in subtitles. The font is interpolated into an FFmpeg filter string, so only a
+    # restricted character set is accepted (no quotes, commas, colons or backslashes).
+    subtitle_font: str = Field("Arial", pattern=r"^[A-Za-z0-9 ._-]{1,100}$")
+    subtitle_font_size: int = Field(12, ge=4, le=200)
+
     @field_validator("api_host")
     @classmethod
     def _api_host_local_only(cls, value: str) -> str:
