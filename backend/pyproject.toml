@@ -1,16 +1,30 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "clip-factory-backend"
 version = "0.2.0"
 description = "Backend de CLIP FACTORY (Fase 2 - Local Media Pipeline y MCP v0.2)"
+readme = "README.md"  # setuptools cannot read a README outside the project directory
+license = "MIT"
+authors = [{ name = "Alley" }]
+keywords = ["mcp", "ffmpeg", "whisper", "video-editing", "fastapi"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Video",
+]
 requires-python = ">=3.12"
 dependencies = [
     "mcp",
     "fastapi",
     "uvicorn[standard]",
+    "pydantic",
     "sqlalchemy>=2.0",
     "psycopg[binary]",
     "alembic",
@@ -32,6 +46,11 @@ dev = [
     "httpx",
     "ruff",
 ]
+
+[project.urls]
+Homepage = "https://github.com/santiaguilarsanchez-dotcom/clip-factory"
+Repository = "https://github.com/santiaguilarsanchez-dotcom/clip-factory"
+Issues = "https://github.com/santiaguilarsanchez-dotcom/clip-factory/issues"
 
 [tool.setuptools.packages.find]
 include = ["app*"]
