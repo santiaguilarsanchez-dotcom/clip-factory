@@ -1,7 +1,7 @@
-"""Servicio de medios: sondeo con ffprobe y extracción de audio con ffmpeg.
+"""Media service: probing with ffprobe and audio extraction with ffmpeg.
 
-Los binarios se ejecutan SIEMPRE con listas de argumentos y `shell=False`; las rutas de
-entrada y salida deben estar dentro de STORAGE_ROOT.
+The binaries ALWAYS run with argument lists and `shell=False`; input and output paths
+must be inside STORAGE_ROOT.
 """
 
 import json
@@ -25,15 +25,15 @@ TOOL_CACHE_SECONDS = 60
 
 
 class MediaToolNotFoundError(ServiceUnavailableError):
-    """ffmpeg o ffprobe no están instalados o no se encuentran."""
+    """ffmpeg or ffprobe is not installed or cannot be found."""
 
 
 class MediaProcessingError(BusinessValidationError):
-    """El archivo no es un medio válido o ffmpeg/ffprobe fallaron al procesarlo."""
+    """The file is not valid media, or ffmpeg/ffprobe failed while processing it."""
 
 
 def resolve_binary(configured: str) -> str | None:
-    """Ruta completa del binario (PATH o ruta explícita) o None si no existe."""
+    """Full path of the binary (PATH or explicit path), or None if it does not exist."""
     return shutil.which(configured)
 
 
@@ -41,14 +41,14 @@ def _require(configured: str, label: str, env_var: str) -> str:
     found = resolve_binary(configured)
     if found is None:
         raise MediaToolNotFoundError(
-            f"{label} no está instalado o no se encuentra en el PATH. "
-            f"Instálalo o indica su ruta en {env_var} (ver docs/SETUP.md)."
+            f"{label} is not installed or is not on the PATH. "
+            f"Install it or set its path in {env_var} (see docs/SETUP.md)."
         )
     return found
 
 
 def _clean(text: str, limit: int = 300) -> str:
-    """Resume la salida de una herramienta sin exponer rutas absolutas del sistema."""
+    """Summarize a tool's output without exposing absolute system paths."""
     cleaned = text.strip()
     root = str(get_settings().storage_root)
     for variant in (root, root.replace("\\", "/")):
@@ -60,7 +60,7 @@ def _run(
     args: list[str], timeout: int, cwd: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(  # noqa: S603 - lista de argumentos, shell=False
+        return subprocess.run(  # noqa: S603 - argument list, shell=False
             args,
             cwd=cwd,
             capture_output=True,
@@ -74,11 +74,11 @@ def _run(
         )
     except subprocess.TimeoutExpired as exc:
         raise MediaProcessingError(
-            f"{Path(args[0]).stem} superó el tiempo máximo ({timeout} s)"
+            f"{Path(args[0]).stem} exceeded the maximum time ({timeout} s)"
         ) from exc
     except OSError as exc:
         raise MediaToolNotFoundError(
-            f"No se pudo ejecutar {Path(args[0]).stem}: {type(exc).__name__}"
+            f"Could not run {Path(args[0]).stem}: {type(exc).__name__}"
         ) from exc
 
 
@@ -94,10 +94,10 @@ def _to_float(value: Any) -> float | None:
 
 
 def probe_media(file_path: Path) -> dict[str, Any]:
-    """Duración, códecs y resolución del archivo (campos ausentes → None)."""
+    """Duration, codecs and resolution of the file (missing fields -> None)."""
     resolved = storage.resolve_in_storage(str(file_path))
     if not resolved.is_file():
-        raise MediaProcessingError("El archivo no existe en el almacenamiento")
+        raise MediaProcessingError("The file does not exist in storage")
     ffprobe = _require(get_settings().ffprobe_bin, "ffprobe", "FFPROBE_BIN")
     result = _run(
         [
@@ -113,11 +113,11 @@ def probe_media(file_path: Path) -> dict[str, Any]:
         PROBE_TIMEOUT_SECONDS,
     )
     if result.returncode != 0:
-        raise MediaProcessingError("ffprobe no pudo leer el archivo (¿formato no válido?)")
+        raise MediaProcessingError("ffprobe could not read the file (invalid format?)")
     try:
         data = json.loads(result.stdout or "{}")
     except json.JSONDecodeError as exc:
-        raise MediaProcessingError("ffprobe devolvió una respuesta no válida") from exc
+        raise MediaProcessingError("ffprobe returned an invalid response") from exc
 
     fmt = data.get("format") or {}
     streams = data.get("streams") or []
@@ -151,11 +151,11 @@ def probe_media(file_path: Path) -> dict[str, Any]:
 
 
 def extract_audio_wav(source_path: Path, output_wav_path: Path) -> Path:
-    """Audio mono 16 kHz PCM s16le (formato de entrada de Whisper) en `output_wav_path`."""
+    """Mono 16 kHz PCM s16le audio (Whisper's input format) in `output_wav_path`."""
     source = storage.resolve_in_storage(str(source_path))
     output = storage.resolve_in_storage(str(output_wav_path))
     if not source.is_file():
-        raise MediaProcessingError("El archivo de origen no existe en el almacenamiento")
+        raise MediaProcessingError("The source file does not exist in storage")
     ffmpeg = _require(get_settings().ffmpeg_bin, "ffmpeg", "FFMPEG_BIN")
     output.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -179,13 +179,14 @@ def extract_audio_wav(source_path: Path, output_wav_path: Path) -> Path:
     if result.returncode != 0 or not output.is_file():
         output.unlink(missing_ok=True)
         raise MediaProcessingError(
-            f"ffmpeg no pudo extraer el audio (código {result.returncode}): {_clean(result.stderr)}"
+            f"ffmpeg could not extract the audio (code {result.returncode}): "
+            f"{_clean(result.stderr)}"
         )
     logger.info("audio extracted seconds=%.2f", time.monotonic() - started)
     return output
 
 
-# --- estado informativo de las herramientas (para /settings y /health) -------------------
+# --- informational tool status (for /settings and /health) ---------------------------------
 _tool_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
@@ -204,7 +205,7 @@ def _tool_status(configured: str) -> dict[str, Any]:
 
 
 def tools_status(force: bool = False) -> dict[str, dict[str, Any]]:
-    """Disponibilidad y versión de ffmpeg/ffprobe (en caché 60 s; sin rutas del sistema)."""
+    """Availability and version of ffmpeg/ffprobe (cached 60 s; no system paths)."""
     settings = get_settings()
     now = time.monotonic()
     result: dict[str, dict[str, Any]] = {}
@@ -218,17 +219,17 @@ def tools_status(force: bool = False) -> dict[str, dict[str, Any]]:
 
 
 def require_ffmpeg() -> str:
-    """Ruta del binario ffmpeg configurado (503 si no está instalado)."""
+    """Path of the configured ffmpeg binary (503 if not installed)."""
     return _require(get_settings().ffmpeg_bin, "ffmpeg", "FFMPEG_BIN")
 
 
 def run_tool(
     args: list[str], timeout: int, cwd: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Ejecuta una herramienta con lista de argumentos y shell=False (uso interno de servicios)."""
+    """Run a tool with an argument list and shell=False (internal use by services)."""
     return _run(args, timeout, cwd)
 
 
 def clean_output(text: str) -> str:
-    """Resume la salida de una herramienta sin exponer rutas absolutas del sistema."""
+    """Summarize a tool's output without exposing absolute system paths."""
     return _clean(text)

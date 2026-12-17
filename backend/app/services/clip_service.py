@@ -1,4 +1,4 @@
-"""Servicio de clips: CRUD, rutas seguras y guardián de derechos para la aprobación."""
+"""Clip service: CRUD, safe paths and rights guard for approval."""
 
 import uuid
 from typing import Any
@@ -38,12 +38,12 @@ NULLABLE_FIELDS = {
 def get_clip(db: Session, clip_id: uuid.UUID) -> Clip:
     clip = db.get(Clip, clip_id)
     if clip is None:
-        raise NotFoundError("Clip no encontrado")
+        raise NotFoundError("Clip not found")
     return clip
 
 
 def count_clips_by_status(db: Session) -> dict[str, int]:
-    """Número de clips por estado (todos los estados presentes, aunque sea con 0)."""
+    """Number of clips per status (every status present, even with 0)."""
     rows = db.execute(select(Clip.status, func.count()).group_by(Clip.status)).all()
     counts = {status.value: total for status, total in rows}
     return {status.value: counts.get(status.value, 0) for status in ClipStatus}
@@ -68,7 +68,7 @@ def list_clips(
 
 
 def _safe_relative(path: str | None) -> str | None:
-    """Valida contra STORAGE_ROOT (anti path traversal) y devuelve la ruta relativa posix."""
+    """Validate against STORAGE_ROOT (anti path traversal) and return the relative posix path."""
     if path is None or not path.strip():
         return None
     return storage.to_relative(storage.resolve_in_storage(path))
@@ -77,18 +77,18 @@ def _safe_relative(path: str | None) -> str | None:
 def _check_references(db: Session, values: dict[str, Any]) -> None:
     source_id = values.get("source_id")
     if source_id is not None and db.get(Source, source_id) is None:
-        raise NotFoundError("Fuente no encontrada")
+        raise NotFoundError("Source not found")
     if values.get("channel_id") is not None and db.get(Channel, values["channel_id"]) is None:
-        raise NotFoundError("Canal no encontrado")
+        raise NotFoundError("Channel not found")
     if values.get("job_id") is not None and db.get(ProcessingJob, values["job_id"]) is None:
-        raise NotFoundError("Trabajo no encontrado")
+        raise NotFoundError("Job not found")
     transcript_id = values.get("transcript_id")
     if transcript_id is not None:
         transcript = db.get(Transcript, transcript_id)
         if transcript is None:
-            raise NotFoundError("Transcripción no encontrada")
+            raise NotFoundError("Transcript not found")
         if source_id is not None and transcript.source_id != source_id:
-            raise BusinessValidationError("La transcripción pertenece a otra fuente")
+            raise BusinessValidationError("The transcript belongs to another source")
 
 
 def create_clip(db: Session, data: ClipCreate) -> Clip:
@@ -115,7 +115,7 @@ def create_clip(db: Session, data: ClipCreate) -> Clip:
 
 
 def _block(db: Session, clip: Clip, event: str, message: str, target: ClipStatus) -> None:
-    """Registra un warning (persistido) y lanza 409."""
+    """Record a warning (persisted) and raise 409."""
     record_log(
         db,
         LogLevel.WARNING,
@@ -137,7 +137,7 @@ def assert_clip_rights(
     action: str,
     target: ClipStatus,
 ) -> None:
-    """Guardián duro: Rights verificado y vigente y, con canal, plataforma permitida (409)."""
+    """Hard guard: verified, current Rights and, with a channel, an allowed platform (409)."""
     source = get_source(db, clip.source_id)
     authorized, reason = source_authorization(source)
     if not authorized:
@@ -145,7 +145,7 @@ def assert_clip_rights(
             db,
             clip,
             "clip.rights_blocked",
-            f"{action} bloqueada por control de derechos: {reason}",
+            f"{action} blocked by rights control: {reason}",
             target,
         )
     if channel_id is not None:
@@ -157,23 +157,23 @@ def assert_clip_rights(
                     db,
                     clip,
                     "clip.platform_blocked",
-                    f"{action} bloqueada por control de derechos: {reason}",
+                    f"{action} blocked by rights control: {reason}",
                     target,
                 )
 
 
 def _ensure_can_approve(db: Session, clip: Clip, channel_id: uuid.UUID | None) -> None:
-    assert_clip_rights(db, clip, channel_id, "Aprobación", ClipStatus.APPROVED)
+    assert_clip_rights(db, clip, channel_id, "Approval", ClipStatus.APPROVED)
 
 
 def resolve_clip_media(db: Session, clip_id: uuid.UUID):
-    """Ruta validada del MP4 renderizado; 404 si el clip aún no tiene video."""
+    """Validated path of the rendered MP4; 404 if the clip has no video yet."""
     clip = get_clip(db, clip_id)
     if not clip.output_path:
-        raise NotFoundError("El clip aún no tiene un video renderizado")
-    path = storage.resolve_in_storage(clip.output_path)  # 422 si intenta salir de STORAGE_ROOT
+        raise NotFoundError("The clip has no rendered video yet")
+    path = storage.resolve_in_storage(clip.output_path)  # 422 if it tries to leave STORAGE_ROOT
     if not path.is_file():
-        raise NotFoundError("El archivo de video del clip no existe en el almacenamiento")
+        raise NotFoundError("The clip's video file does not exist in storage")
     return path
 
 
@@ -198,10 +198,10 @@ def update_clip(db: Session, clip_id: uuid.UUID, data: ClipUpdate) -> Clip:
     start = changes.get("start_sec", clip.start_sec)
     end = changes.get("end_sec", clip.end_sec)
     if end is None or start is None or end <= start:
-        raise BusinessValidationError("end_sec debe ser mayor que start_sec")
+        raise BusinessValidationError("end_sec must be greater than start_sec")
 
     if new_status == ClipStatus.APPROVED and previous_status != ClipStatus.APPROVED:
-        # Se evalúa con el canal resultante, sin mutar el clip antes de decidir.
+        # Evaluated with the resulting channel, without mutating the clip before deciding.
         _ensure_can_approve(db, clip, changes.get("channel_id", clip.channel_id))
 
     changed = apply_update(clip, changes, nullable=NULLABLE_FIELDS)

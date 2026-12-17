@@ -9,7 +9,7 @@ ASPECT_RATIO_PATTERN = r"^\d{1,2}:\d{1,2}$"
 
 
 class ClipCreate(BaseModel):
-    """Un clip nuevo siempre nace como `candidate`; el cambio de estado va por PATCH."""
+    """A new clip is always born as `candidate`; status changes go through PATCH."""
 
     channel_id: uuid.UUID | None = None
     source_id: uuid.UUID
@@ -29,7 +29,7 @@ class ClipCreate(BaseModel):
     @model_validator(mode="after")
     def _end_after_start(self) -> "ClipCreate":
         if self.end_sec <= self.start_sec:
-            raise ValueError("end_sec debe ser mayor que start_sec")
+            raise ValueError("end_sec must be greater than start_sec")
         return self
 
 
@@ -56,7 +56,7 @@ class ClipUpdate(BaseModel):
             and self.end_sec is not None
             and self.end_sec <= self.start_sec
         ):
-            raise ValueError("end_sec debe ser mayor que start_sec")
+            raise ValueError("end_sec must be greater than start_sec")
         return self
 
 

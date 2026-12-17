@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "clip-factory-backend"
 version = "0.2.0"
-description = "Backend de CLIP FACTORY (Fase 2 - Local Media Pipeline y MCP v0.2)"
+description = "CLIP FACTORY backend: local media pipeline, rights guard and MCP server"
 readme = "README.md"  # setuptools cannot read a README outside the project directory
 license = "MIT"
 authors = [{ name = "Alley" }]
@@ -36,7 +36,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Runtime CUDA para CTranslate2 sin instalar el CUDA Toolkit: pip install -e ".[cuda]"
+# CUDA runtime for CTranslate2 without installing the CUDA Toolkit: pip install -e ".[cuda]"
 cuda = [
     "nvidia-cublas-cu12; sys_platform == 'win32'",
     "nvidia-cudnn-cu12; sys_platform == 'win32'",

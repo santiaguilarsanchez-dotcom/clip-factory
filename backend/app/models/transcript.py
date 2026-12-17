@@ -28,7 +28,7 @@ class Transcript(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     language: Mapped[str | None] = mapped_column(String(16), nullable=True)
     model_name: Mapped[str] = mapped_column(String(64), nullable=False)
     full_text: Mapped[str] = mapped_column(Text, nullable=False)
-    # Lista de {start, end, text} (segundos).
+    # List of {start, end, text} (seconds).
     segments: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
     )

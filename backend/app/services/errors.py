@@ -1,4 +1,4 @@
-"""Errores de negocio. Los routers los traducen a HTTP mediante manejadores en main.py."""
+"""Business errors. Routers translate them to HTTP through handlers in main.py."""
 
 
 class AppError(Exception):
@@ -22,6 +22,6 @@ class BusinessValidationError(AppError):
 
 
 class ServiceUnavailableError(AppError):
-    """Una dependencia (p. ej. Redis) no responde."""
+    """A dependency (e.g. Redis) is not responding."""
 
     status_code = 503

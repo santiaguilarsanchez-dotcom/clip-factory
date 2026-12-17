@@ -1,4 +1,4 @@
-"""Worker ARQ, ArqJobDispatcher (Redis real), handlers y configuración del dispatcher."""
+"""ARQ worker, ArqJobDispatcher (real Redis), handlers and dispatcher configuration."""
 
 import asyncio
 import uuid
@@ -33,7 +33,7 @@ QUEUE_KEY = "arq:queue"
 
 @pytest.fixture
 def ctx(db_session):
-    """Contexto del worker de prueba: misma sesión transaccional y sin esperas."""
+    """Test worker context: same transactional session and no delays."""
     return {"session_factory": lambda: nullcontext(db_session), "step_delay": 0}
 
 
@@ -53,7 +53,7 @@ def get(client, job_id):
     return client.get(f"{API}/jobs/{job_id}").json()
 
 
-# --- handler de simulación -----------------------------------------------------------------
+# --- simulation handler -----------------------------------------------------------------
 def test_demo_simulation_updates_progress_state_and_logs(client, ctx, monkeypatch):
     job = valid_job(client)
     seen: list[int] = []
@@ -82,13 +82,13 @@ def test_demo_simulation_continues_a_job_already_analyzing(client, ctx):
 
 
 def test_demo_simulation_respects_rights_guard_and_marks_error(client, ctx):
-    source = make_source(client)  # sin Rights
+    source = make_source(client)  # without Rights
     job = make_job(client, source_id=source["id"])
-    asyncio.run(run_demo_simulation(ctx, job["id"]))  # no lanza
+    asyncio.run(run_demo_simulation(ctx, job["id"]))  # does not raise
 
     failed = get(client, job["id"])
     assert failed["status"] == "error"
-    assert "derechos" in failed["error_message"]
+    assert "rights" in failed["error_message"]
     names = events(client, job["id"])
     assert "job.rights_blocked" in names and "job.run_failed" in names
 
@@ -105,7 +105,7 @@ def test_demo_simulation_skips_missing_or_finished_jobs(client, ctx):
     assert "job.run_skipped" in events(client, job["id"], level="warning")
 
 
-# --- configuración del worker --------------------------------------------------------------
+# --- worker configuration --------------------------------------------------------------
 def test_worker_settings():
     assert WorkerSettings.max_jobs == 2
     assert WorkerSettings.job_timeout == 1800
@@ -138,7 +138,7 @@ def test_arq_dispatcher_enqueues_in_redis_and_is_idempotent(raw_redis):
         dispatcher.dispatch(job_id, BackgroundTasks())
         assert raw_redis.exists(f"arq:job:{key}") == 1
         assert raw_redis.zscore(QUEUE_KEY, key) is not None
-        # el mismo trabajo no se duplica ni falla al re-encolar
+        # the same job is not duplicated and does not fail when re-enqueued
         dispatcher.dispatch(job_id, BackgroundTasks())
         assert asyncio.run(dispatcher._enqueue(job_id, DEMO_TASK)) is False
         members = [m.decode() for m in raw_redis.zrange(QUEUE_KEY, 0, -1)]
@@ -166,7 +166,7 @@ def test_arq_dispatcher_returns_503_logs_error_and_unblocks_job(client, db_sessi
     assert "job.enqueue_failed" in {log["event"] for log in error_logs}
     assert "password" not in str(error_logs).lower()
 
-    # tras reintentar (error -> received) el trabajo vuelve a poder simularse
+    # after retrying (error -> received) the job can be simulated again
     assert set_status(client, job["id"], "received").status_code == 200
 
 
@@ -174,17 +174,17 @@ def test_simulate_checks_rights_before_enqueueing(client):
     class Spy(ArqJobDispatcher):
         called = False
 
-        def dispatch(self, *args, **kwargs):  # pragma: no cover - no debe llamarse
+        def dispatch(self, *args, **kwargs):  # pragma: no cover - must not be called
             Spy.called = True
 
     client.app.dependency_overrides[get_job_dispatcher] = lambda: Spy()
-    source = make_source(client)  # sin Rights
+    source = make_source(client)  # without Rights
     job = make_job(client, source_id=source["id"])
     assert client.post(f"{API}/jobs/{job['id']}/simulate").status_code == 409
     assert Spy.called is False
 
 
-# --- selección del dispatcher y configuración -------------------------------------------------
+# --- dispatcher selection and configuration -------------------------------------------------
 @pytest.mark.parametrize(
     ("mode", "expected"), [("arq", ArqJobDispatcher), ("background", BackgroundTaskJobDispatcher)]
 )
@@ -200,7 +200,7 @@ def test_dispatcher_factory_follows_mode(monkeypatch, mode, expected):
 
 def test_background_dispatcher_rejects_unsupported_tasks():
     with pytest.raises(ServiceUnavailableError):
-        BackgroundTaskJobDispatcher().dispatch(uuid.uuid4(), BackgroundTasks(), "run_otra_tarea")
+        BackgroundTaskJobDispatcher().dispatch(uuid.uuid4(), BackgroundTasks(), "run_other_task")
 
 
 def test_settings_validate_dispatcher_mode_and_local_redis():

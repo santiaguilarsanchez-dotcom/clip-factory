@@ -1,4 +1,4 @@
-"""Servicio de fuentes: CRUD, archivado lógico, validación de archivos y auditoría."""
+"""Source service: CRUD, soft archiving, file validation and auditing."""
 
 import uuid
 from typing import Any, Protocol
@@ -23,18 +23,18 @@ class _SourceLike(Protocol):
 
 
 def source_authorization(source: _SourceLike) -> tuple[bool, str]:
-    """Estado efectivo de autorización de una fuente (estado propio + permiso)."""
+    """Effective authorization status of a source (own status + rights)."""
     if source.status == SourceStatus.BLOCKED:
-        return False, "La fuente está bloqueada"
+        return False, "The source is blocked"
     if source.status == SourceStatus.ARCHIVED:
-        return False, "La fuente está archivada"
+        return False, "The source is archived"
     return is_rights_valid(source.rights)
 
 
 def get_source(db: Session, source_id: uuid.UUID) -> Source:
     source = db.get(Source, source_id, options=[selectinload(Source.rights)])
     if source is None:
-        raise NotFoundError("Fuente no encontrada")
+        raise NotFoundError("Source not found")
     return source
 
 
@@ -62,11 +62,11 @@ def list_sources(
 
 def _require_rights(db: Session, rights_id: uuid.UUID | None) -> None:
     if rights_id is not None and db.get(Rights, rights_id) is None:
-        raise NotFoundError("Rights no encontrado")
+        raise NotFoundError("Rights not found")
 
 
 def _file_fields(db: Session, file_path: str | None, exclude_id: uuid.UUID | None) -> dict:
-    """Valida la ruta y calcula hash/tamaño si el archivo existe (sin copiarlo)."""
+    """Validate the path and compute hash/size if the file exists (without copying it)."""
     if not file_path:
         return {"file_path": None, "sha256_checksum": None, "file_size_bytes": None}
     resolved = storage.resolve_in_storage(file_path)
@@ -85,7 +85,7 @@ def _file_fields(db: Session, file_path: str | None, exclude_id: uuid.UUID | Non
             stmt = stmt.where(Source.id != exclude_id)
         duplicate = db.scalar(stmt)
         if duplicate is not None:
-            raise ConflictError(f"Archivo duplicado: ya registrado en la fuente {duplicate}")
+            raise ConflictError(f"Duplicate file: already registered in source {duplicate}")
         values["sha256_checksum"] = sha
         values["file_size_bytes"] = size
     return values
@@ -103,7 +103,7 @@ def create_source(db: Session, data: SourceCreate) -> Source:
         LogLevel.INFO,
         "source.created",
         COMPONENT,
-        "Fuente creada",
+        "Source created",
         "source",
         source.id,
         {"source_type": source.source_type.value, "has_checksum": bool(source.sha256_checksum)},
@@ -138,7 +138,7 @@ def update_source(db: Session, source_id: uuid.UUID, data: SourceUpdate) -> Sour
         LogLevel.INFO,
         "source.updated",
         COMPONENT,
-        "Fuente actualizada",
+        "Source updated",
         "source",
         source.id,
         {"changed_fields": changed},
@@ -151,11 +151,11 @@ def update_source(db: Session, source_id: uuid.UUID, data: SourceUpdate) -> Sour
 def archive_source(db: Session, source_id: uuid.UUID) -> Source:
     source = get_source(db, source_id)
     if source.status == SourceStatus.ARCHIVED:
-        raise ConflictError("La fuente ya está archivada")
+        raise ConflictError("The source is already archived")
     source.status = SourceStatus.ARCHIVED
     source.archived_at = utcnow()
     record_log(
-        db, LogLevel.INFO, "source.archived", COMPONENT, "Fuente archivada", "source", source.id
+        db, LogLevel.INFO, "source.archived", COMPONENT, "Source archived", "source", source.id
     )
     db.commit()
     return get_source(db, source.id)

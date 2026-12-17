@@ -1,4 +1,4 @@
-"""Logging estructurado (clave=valor) a consola, sin secretos."""
+"""Structured logging (key=value) to console, without secrets."""
 
 import logging
 import sys
@@ -8,19 +8,19 @@ _SENSITIVE_MARKERS = ("password", "secret", "token", "apikey", "api_key")
 
 
 class _RedactFilter(logging.Filter):
-    """Red de seguridad: enmascara mensajes que parezcan contener secretos."""
+    """Safety net: mask messages that look like they contain secrets."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
         lowered = message.lower()
         if any(marker in lowered for marker in _SENSITIVE_MARKERS):
-            record.msg = "[REDACTED: el mensaje contenía datos potencialmente sensibles]"
+            record.msg = "[REDACTED: the message contained potentially sensitive data]"
             record.args = ()
         return True
 
 
 def configure_logging(level: str = "INFO", stream: TextIO | None = None) -> None:
-    """Logging a consola. `stream=sys.stderr` es obligatorio en servidores MCP por stdio."""
+    """Console logging. `stream=sys.stderr` is mandatory in stdio MCP servers."""
     handler = logging.StreamHandler(stream or sys.stderr)  # stdout belongs to MCP stdio
     handler.setFormatter(
         logging.Formatter(

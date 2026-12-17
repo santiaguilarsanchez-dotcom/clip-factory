@@ -21,7 +21,7 @@ def _check_platforms(value: list[str] | None) -> list[str] | None:
         return value
     invalid = [p for p in value if p not in _PLATFORMS]
     if invalid:
-        raise ValueError(f"Plataformas no válidas: {invalid}. Permitidas: {sorted(_PLATFORMS)}")
+        raise ValueError(f"Invalid platforms: {invalid}. Allowed: {sorted(_PLATFORMS)}")
     return value
 
 
@@ -42,7 +42,7 @@ class RightsCreate(BaseModel):
     @model_validator(mode="after")
     def _dates(self) -> "RightsCreate":
         if self.valid_from and self.valid_until and self.valid_until < self.valid_from:
-            raise ValueError("valid_until no puede ser anterior a valid_from")
+            raise ValueError("valid_until cannot be earlier than valid_from")
         return self
 
 

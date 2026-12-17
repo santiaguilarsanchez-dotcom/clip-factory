@@ -1,4 +1,4 @@
-"""Utilidades compartidas por los servicios."""
+"""Utilities shared by the services."""
 
 import uuid
 from collections.abc import Iterable
@@ -11,7 +11,7 @@ def utcnow() -> datetime:
 
 
 def apply_update(obj: Any, changes: dict[str, Any], nullable: Iterable[str]) -> list[str]:
-    """Aplica cambios parciales; ignora None en campos no anulables. Devuelve campos cambiados."""
+    """Apply partial changes; ignore None on non-nullable fields. Return the changed fields."""
     allowed_null = set(nullable)
     changed: list[str] = []
     for field, value in changes.items():

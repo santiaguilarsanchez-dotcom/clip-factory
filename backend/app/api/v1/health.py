@@ -1,4 +1,4 @@
-"""GET /api/v1/health: verificación en vivo de PostgreSQL, Redis y storage."""
+"""GET /api/v1/health: live check of PostgreSQL, Redis and storage."""
 
 from fastapi import APIRouter
 
@@ -19,6 +19,6 @@ def health() -> dict:
         "environment": get_settings().app_env,
         "job_dispatcher_mode": get_settings().job_dispatcher_mode,
         "checks": checks,
-        # Informativo: no afecta a `status` ni a `checks` (contrato del dashboard).
+        # Informational: does not affect `status` or `checks` (dashboard contract).
         "tools": media_service.tools_status(),
     }

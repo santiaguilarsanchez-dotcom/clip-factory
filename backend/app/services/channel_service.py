@@ -1,4 +1,4 @@
-"""Servicio de canales: CRUD, archivado lógico, filtros y auditoría."""
+"""Channel service: CRUD, soft archiving, filters and auditing."""
 
 import re
 import unicodedata
@@ -19,13 +19,13 @@ COMPONENT = "channel_service"
 def slugify(text: str) -> str:
     ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")
-    return slug or "canal"
+    return slug or "channel"
 
 
 def get_channel(db: Session, channel_id: uuid.UUID) -> Channel:
     channel = db.get(Channel, channel_id)
     if channel is None:
-        raise NotFoundError("Canal no encontrado")
+        raise NotFoundError("Channel not found")
     return channel
 
 
@@ -54,7 +54,7 @@ def create_channel(db: Session, data: ChannelCreate) -> Channel:
     values = data.model_dump()
     values["slug"] = values["slug"] or slugify(data.name)
     if db.scalar(select(Channel.id).where(Channel.slug == values["slug"])):
-        raise ConflictError(f"Ya existe un canal con el slug '{values['slug']}'")
+        raise ConflictError(f"A channel with slug '{values['slug']}' already exists")
     channel = Channel(**values)
     db.add(channel)
     db.flush()
@@ -63,7 +63,7 @@ def create_channel(db: Session, data: ChannelCreate) -> Channel:
         LogLevel.INFO,
         "channel.created",
         COMPONENT,
-        "Canal creado",
+        "Channel created",
         "channel",
         channel.id,
         {"slug": channel.slug, "platform": channel.platform.value},
@@ -83,7 +83,7 @@ def update_channel(db: Session, channel_id: uuid.UUID, data: ChannelUpdate) -> C
         LogLevel.INFO,
         "channel.updated",
         COMPONENT,
-        "Canal actualizado",
+        "Channel updated",
         "channel",
         channel.id,
         {"changed_fields": changed},
@@ -96,11 +96,11 @@ def update_channel(db: Session, channel_id: uuid.UUID, data: ChannelUpdate) -> C
 def archive_channel(db: Session, channel_id: uuid.UUID) -> Channel:
     channel = get_channel(db, channel_id)
     if channel.status == ChannelStatus.ARCHIVED:
-        raise ConflictError("El canal ya está archivado")
+        raise ConflictError("The channel is already archived")
     channel.status = ChannelStatus.ARCHIVED
     channel.archived_at = utcnow()
     record_log(
-        db, LogLevel.INFO, "channel.archived", COMPONENT, "Canal archivado", "channel", channel.id
+        db, LogLevel.INFO, "channel.archived", COMPONENT, "Channel archived", "channel", channel.id
     )
     db.commit()
     db.refresh(channel)

@@ -1,4 +1,4 @@
-"""Transcripts, clips y guardián de plataforma (allowed_platforms)."""
+"""Transcripts, clips and the platform guard (allowed_platforms)."""
 
 import uuid
 from types import SimpleNamespace
@@ -27,10 +27,10 @@ def make_transcript(client, source_id, **over):
         "source_id": source_id,
         "language": "es",
         "model_name": "demo-model",
-        "full_text": "hola mundo",
+        "full_text": "hello world",
         "segments": [
-            {"start": 0, "end": 1.5, "text": "hola"},
-            {"start": 1.5, "end": 3, "text": "mundo"},
+            {"start": 0, "end": 1.5, "text": "hello"},
+            {"start": 1.5, "end": 3, "text": "world"},
         ],
         "duration_seconds": 3.0,
     }
@@ -60,12 +60,12 @@ def test_transcripts_crud_and_filter(client):
     transcript = make_transcript(client, source["id"], job_id=job["id"])
     make_transcript(client, other["id"])
     assert transcript["status"] == "completed" and transcript["job_id"] == job["id"]
-    assert transcript["segments"][1] == {"start": 1.5, "end": 3.0, "text": "mundo"}
+    assert transcript["segments"][1] == {"start": 1.5, "end": 3.0, "text": "world"}
 
     listed = client.get(f"{API}/transcripts", params={"source_id": source["id"]}).json()
     assert [t["id"] for t in listed] == [transcript["id"]]
     got = client.get(f"{API}/transcripts/{transcript['id']}").json()
-    assert got["full_text"] == "hola mundo"
+    assert got["full_text"] == "hello world"
     assert client.get(f"{API}/transcripts/{uuid.uuid4()}").status_code == 404
 
 
@@ -84,7 +84,7 @@ def test_transcript_validation(client):
     assert client.post(f"{API}/transcripts", json=unknown_job).status_code == 404
 
 
-# --- clips: CRUD y validación ------------------------------------------------------------
+# --- clips: CRUD and validation ------------------------------------------------------------
 def test_clips_crud_and_filters(client):
     channel = make_channel(client)
     source = make_source(client)
@@ -115,9 +115,9 @@ def test_clips_crud_and_filters(client):
 
     patched = client.patch(
         f"{API}/clips/{clip['id']}",
-        json={"title": "Nuevo", "status": "review", "end_sec": 20, "notes": "ok"},
+        json={"title": "New", "status": "review", "end_sec": 20, "notes": "ok"},
     ).json()
-    assert (patched["title"], patched["status"], patched["end_sec"]) == ("Nuevo", "review", 20)
+    assert (patched["title"], patched["status"], patched["end_sec"]) == ("New", "review", 20)
     cleared = client.patch(f"{API}/clips/{clip['id']}", json={"channel_id": None}).json()
     assert cleared["channel_id"] is None
 
@@ -146,7 +146,7 @@ def test_clip_range_and_field_validation(client):
     )
 
     clip = make_clip(client, source["id"], start_sec=10, end_sec=20)
-    # solo end_sec: se valida contra el start_sec guardado
+    # end_sec only: validated against the stored start_sec
     assert client.patch(f"{API}/clips/{clip['id']}", json={"end_sec": 5}).status_code == 422
     assert client.patch(f"{API}/clips/{clip['id']}", json={"start_sec": 30}).status_code == 422
     assert (
@@ -207,7 +207,7 @@ def test_clip_db_constraints(db_session):
         db_session.flush()
 
 
-# --- guardián de plataforma: unidad -----------------------------------------------------
+# --- platform guard: unit -----------------------------------------------------
 def test_check_platform_allowed_unit():
     assert check_platform_allowed(SimpleNamespace(allowed_platforms=[]), "tiktok")[0]
     assert check_platform_allowed(SimpleNamespace(allowed_platforms=None), "tiktok")[0]
@@ -235,11 +235,11 @@ def test_validate_rights_for_channel_unit():
         allowed_platforms=["tiktok"],
     )
     ok, reason = validate_rights_for_channel(pending, ChannelPlatform.TIKTOK)
-    assert not ok and "pendiente" in reason
+    assert not ok and "pending" in reason
     assert not validate_rights_for_channel(None, ChannelPlatform.TIKTOK)[0]
 
 
-# --- guardián de plataforma: jobs --------------------------------------------------------
+# --- platform guard: jobs --------------------------------------------------------
 def test_job_blocked_when_channel_platform_not_allowed(client):
     channel = make_channel(client, platform="tiktok")
     rights = make_rights(client, allowed_platforms=["youtube_shorts"])
@@ -275,7 +275,7 @@ def test_job_platform_check_also_guards_later_stages(client):
     assert set_status(client, job["id"], "editing").status_code == 409
 
 
-# --- guardián de derechos y plataforma: aprobación de clips -------------------------------
+# --- rights and platform guard: clip approval -------------------------------
 def test_clip_approval_with_valid_rights_and_platform(client):
     channel = make_channel(client, platform="tiktok")
     rights = make_rights(client, allowed_platforms=["tiktok"])

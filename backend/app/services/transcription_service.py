@@ -1,7 +1,7 @@
-"""Transcripción local con faster-whisper (CTranslate2), con CUDA en Windows sin Toolkit global.
+"""Local transcription with faster-whisper (CTranslate2); CUDA on Windows without the Toolkit.
 
-`faster_whisper` se importa de forma perezosa: importar este módulo es barato y las pruebas
-pueden sustituir `transcribe_audio`/`_load_model` sin descargar modelos.
+`faster_whisper` is imported lazily: importing this module is cheap and tests
+can replace `transcribe_audio`/`_load_model` without downloading models.
 """
 
 import importlib.util
@@ -20,7 +20,7 @@ from app.services.errors import AppError, BusinessValidationError
 
 logger = logging.getLogger(__name__)
 
-# Paquetes `nvidia-*-cu12` que traen las DLL de CUDA como ruedas de pip.
+# `nvidia-*-cu12` packages that ship the CUDA DLLs as pip wheels.
 CUDA_DLL_PACKAGES = ("nvidia.cublas", "nvidia.cudnn", "nvidia.cuda_nvrtc")
 
 _dll_lock = threading.Lock()
@@ -28,15 +28,15 @@ _dll_state: dict[str, Any] = {"registered": False, "dirs": [], "handles": []}
 
 _model_lock = threading.Lock()
 _models: dict[tuple[str, str, str], Any] = {}
-_transcribe_lock = threading.Lock()  # un trabajo a la vez por proceso: protege la VRAM
+_transcribe_lock = threading.Lock()  # one job at a time per process: protects VRAM
 
 
 class TranscriptionError(BusinessValidationError):
-    """No se pudo transcribir el audio."""
+    """The audio could not be transcribed."""
 
 
 def find_cuda_dll_dirs() -> list[Path]:
-    """Carpetas `bin/` de las ruedas nvidia-* instaladas en el entorno actual."""
+    """`bin/` folders of the nvidia-* wheels installed in the current environment."""
     found: list[Path] = []
     for package in CUDA_DLL_PACKAGES:
         try:
@@ -53,7 +53,7 @@ def find_cuda_dll_dirs() -> list[Path]:
 
 
 def register_cuda_dll_dirs() -> list[str]:
-    """Registra las DLL de cuBLAS/cuDNN (solo Windows) para que CTranslate2 las encuentre."""
+    """Register the cuBLAS/cuDNN DLLs (Windows only) so CTranslate2 can find them."""
     with _dll_lock:
         if _dll_state["registered"]:
             return list(_dll_state["dirs"])
@@ -72,15 +72,15 @@ def register_cuda_dll_dirs() -> list[str]:
 
 
 def cuda_runtime_installed() -> bool:
-    """True si las ruedas nvidia-cublas/cudnn están instaladas (no prueba la GPU)."""
+    """True if the nvidia-cublas/cudnn wheels are installed (does not test the GPU)."""
     return any(importlib.util.find_spec(p) is not None for p in ("nvidia.cublas", "nvidia.cudnn"))
 
 
 def load_wav_samples(wav_path: Path) -> "np.ndarray":
-    """Lee un WAV PCM s16le mono 16 kHz (salida de `extract_audio_wav`) como float32 en [-1, 1].
+    """Read a PCM s16le mono 16 kHz WAV (output of `extract_audio_wav`) as float32 in [-1, 1].
 
-    Se decodifica aquí, sin PyAV: faster-whisper acepta el arreglo directamente y así el
-    resultado no depende de la versión de PyAV instalada.
+    Decoded here, without PyAV: faster-whisper accepts the array directly, so the
+    result does not depend on the installed PyAV version.
     """
     try:
         with wave.open(str(wav_path), "rb") as handle:
@@ -91,9 +91,9 @@ def load_wav_samples(wav_path: Path) -> "np.ndarray":
             )
             frames = handle.readframes(handle.getnframes())
     except (wave.Error, EOFError, OSError) as exc:
-        raise TranscriptionError("El audio no es un WAV válido") from exc
+        raise TranscriptionError("The audio is not a valid WAV") from exc
     if (channels, width, rate) != (1, 2, 16000):
-        raise TranscriptionError("El audio debe ser WAV PCM de 16 bits, mono y a 16 kHz")
+        raise TranscriptionError("The audio must be 16-bit PCM WAV, mono, at 16 kHz")
     return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
 
 
@@ -104,7 +104,7 @@ def _default_compute_type(device: str, compute_type: str) -> str:
 
 
 def _load_model(model_name: str, device: str, compute_type: str) -> Any:
-    """Carga (y cachea por proceso) un WhisperModel."""
+    """Load (and cache per process) a WhisperModel."""
     key = (model_name, device, compute_type)
     with _model_lock:
         if key not in _models:
@@ -152,15 +152,15 @@ def transcribe_audio(
     compute_type: str,
     language: str | None = None,
 ) -> dict[str, Any]:
-    """Transcribe un WAV. `device="auto"` intenta CUDA y cae limpiamente a CPU (int8)."""
+    """Transcribe a WAV. `device="auto"` tries CUDA and cleanly falls back to CPU (int8)."""
     wav = storage.resolve_in_storage(str(wav_path))
     if not wav.is_file():
-        raise TranscriptionError("El audio a transcribir no existe en el almacenamiento")
+        raise TranscriptionError("The audio to transcribe does not exist in storage")
     samples = load_wav_samples(wav)
 
     if device == "auto":
         attempts = [("cuda", _default_compute_type("cuda", compute_type))]
-        # Si el compute_type pedido no sirve en CPU (p. ej. float16), usar int8.
+        # If the requested compute_type does not work on CPU (e.g. float16), use int8.
         cpu_compute = compute_type if compute_type in ("int8", "float32") else "int8"
         attempts.append(("cpu", cpu_compute))
     else:
@@ -174,7 +174,7 @@ def transcribe_audio(
                 model = _load_model(model_name, device_try, compute_try)
                 detected, duration, segments = _run_transcription(model, samples, language)
                 elapsed = time.monotonic() - started
-        except Exception as exc:  # noqa: BLE001 - CUDA ausente puede fallar de varias formas
+        except Exception as exc:  # noqa: BLE001 - a missing CUDA can fail in several ways
             last_error = exc
             logger.warning(
                 "transcription attempt failed device=%s error_type=%s",
@@ -195,7 +195,7 @@ def transcribe_audio(
             "compute_type_used": compute_try,
         }
 
-    detail = type(last_error).__name__ if last_error else "sin detalle"
+    detail = type(last_error).__name__ if last_error else "no detail"
     if isinstance(last_error, AppError):
         raise last_error
-    raise TranscriptionError(f"No se pudo transcribir el audio ({detail})") from last_error
+    raise TranscriptionError(f"Could not transcribe the audio ({detail})") from last_error

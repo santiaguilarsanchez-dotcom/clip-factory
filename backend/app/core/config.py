@@ -1,4 +1,4 @@
-"""Configuración de la aplicación, cargada desde el .env de la raíz del proyecto."""
+"""Application settings, loaded from the .env file at the project root."""
 
 from functools import lru_cache
 from pathlib import Path
@@ -41,16 +41,16 @@ class Settings(BaseSettings):
 
     storage_root: Path = Path("./storage")
 
-    # "arq": cola real sobre Redis (requiere el worker). "background": BackgroundTasks de FastAPI.
+    # "arq": real queue on Redis (requires the worker). "background": FastAPI BackgroundTasks.
     job_dispatcher_mode: Literal["arq", "background"] = "arq"
 
-    # Transcripción local (faster-whisper) y herramientas de medios.
+    # Local transcription (faster-whisper) and media tools.
     whisper_model: str = Field("small", min_length=1, max_length=200)
     whisper_device: Literal["auto", "cuda", "cpu"] = "auto"
     whisper_compute_type: Literal["auto", "float16", "int8_float16", "int8", "float32"] = "auto"
     ffmpeg_bin: str = Field("ffmpeg", min_length=1, max_length=500)
     ffprobe_bin: str = Field("ffprobe", min_length=1, max_length=500)
-    # auto: intenta h264_nvenc (GPU NVIDIA) y cae a libx264 (CPU) si falla.
+    # auto: tries h264_nvenc (NVIDIA GPU) and falls back to libx264 (CPU) on failure.
     ffmpeg_video_encoder: Literal["auto", "h264_nvenc", "libx264"] = "auto"
 
     # Burned-in subtitles. The font is interpolated into an FFmpeg filter string, so only a
@@ -62,14 +62,14 @@ class Settings(BaseSettings):
     @classmethod
     def _api_host_local_only(cls, value: str) -> str:
         if value not in LOCAL_HOSTS:
-            raise ValueError("API_HOST debe ser local (127.0.0.1)")
+            raise ValueError("API_HOST must be local (127.0.0.1)")
         return value
 
     @field_validator("redis_host")
     @classmethod
     def _redis_host_local_only(cls, value: str) -> str:
         if value not in LOCAL_HOSTS:
-            raise ValueError("REDIS_HOST debe ser local (127.0.0.1)")
+            raise ValueError("REDIS_HOST must be local (127.0.0.1)")
         return value
 
     @field_validator("storage_root")
@@ -84,7 +84,7 @@ class Settings(BaseSettings):
 
     @property
     def database_url(self) -> str:
-        """URL de conexión (contiene la contraseña: no registrar ni imprimir)."""
+        """Connection URL (contains the password: never log or print it)."""
         password = quote_plus(self.postgres_password.get_secret_value())
         return (
             f"postgresql+psycopg://{quote_plus(self.postgres_user)}:{password}"
@@ -96,7 +96,7 @@ class Settings(BaseSettings):
         return f"redis://{self.redis_host}:{self.redis_port}/0"
 
     def arq_redis_settings(self, conn_retries: int = 5) -> "RedisSettings":
-        """RedisSettings de ARQ (solo local). El worker reintenta la conexión; la API, una vez."""
+        """ARQ RedisSettings (local only). The worker retries the connection; the API tries once."""
         from arq.connections import RedisSettings
 
         return RedisSettings(

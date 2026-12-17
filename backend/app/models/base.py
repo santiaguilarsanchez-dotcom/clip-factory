@@ -1,4 +1,4 @@
-"""Utilidades comunes de los modelos."""
+"""Common model utilities."""
 
 import enum
 import uuid
@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 
 def enum_column(enum_cls: type[enum.Enum], **kwargs):
-    """Enum almacenado como VARCHAR (sin tipo nativo) usando los valores del enum."""
+    """Enum stored as VARCHAR (no native type) using the enum values."""
     return Enum(
         enum_cls,
         native_enum=False,

@@ -1,4 +1,4 @@
-"""Pruebas de API v1 (CRUD, control de derechos, bloqueo de Fase 1, logs, overview, settings)."""
+"""API v1 tests (CRUD, rights control, publishing block, logs, overview, settings)."""
 
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -17,7 +17,7 @@ def iso(delta_days: int) -> str:
 
 
 def make_channel(client, **over):
-    body = {"name": f"Canal {uid()}", "platform": "youtube_shorts", "topic": "Pruebas"}
+    body = {"name": f"Channel {uid()}", "platform": "youtube_shorts", "topic": "Testing"}
     body.update(over)
     response = client.post(f"{API}/channels", json=body)
     assert response.status_code == 201, response.text
@@ -26,7 +26,7 @@ def make_channel(client, **over):
 
 def make_rights(client, valid=True, **over):
     body = {
-        "holder_name": f"Titular {uid()}",
+        "holder_name": f"Holder {uid()}",
         "evidence_ref": f"evid-{uid()}",
         "scope": "Clips cortos",
         "allowed_platforms": ["youtube_shorts"],
@@ -41,7 +41,7 @@ def make_rights(client, valid=True, **over):
 
 
 def make_source(client, rights_id=None, **over):
-    body = {"name": f"Fuente {uid()}", "source_type": "demo", "creator_name": "Creador"}
+    body = {"name": f"Source {uid()}", "source_type": "demo", "creator_name": "Creator"}
     if rights_id:
         body["rights_id"] = rights_id
     body.update(over)
@@ -73,7 +73,7 @@ def test_channels_crud_and_filters(client):
     tag = uid()
     channel = make_channel(client, name=f"Gaming {tag}", platform="tiktok", topic="GTA")
     assert channel["slug"] == f"gaming-{tag}"
-    assert channel["language"] == "es" and channel["status"] == "active"
+    assert channel["language"] == "en" and channel["status"] == "active"
 
     assert client.post(f"{API}/channels", json={**channel, "name": "x"}).status_code == 409
 
@@ -85,9 +85,9 @@ def test_channels_crud_and_filters(client):
     assert client.get(f"{API}/channels/{uuid.uuid4()}").status_code == 404
 
     patched = client.patch(
-        f"{API}/channels/{channel['id']}", json={"topic": "Nuevo", "status": "paused"}
+        f"{API}/channels/{channel['id']}", json={"topic": "New", "status": "paused"}
     ).json()
-    assert patched["topic"] == "Nuevo" and patched["status"] == "paused"
+    assert patched["topic"] == "New" and patched["status"] == "paused"
     assert client.patch(f"{API}/channels/{channel['id']}", json={"slug": "x"}).status_code == 422
 
 
@@ -141,12 +141,12 @@ def test_rights_validation(client):
 # --- sources -----------------------------------------------------------------------------
 def test_sources_crud_filters_and_authorization(client):
     rights = make_rights(client)
-    authorized = make_source(client, rights["id"], name=f"Con permiso {uid()}")
-    bare = make_source(client, name=f"Sin permiso {uid()}")
+    authorized = make_source(client, rights["id"], name=f"With rights {uid()}")
+    bare = make_source(client, name=f"No rights {uid()}")
     assert authorized["effective_authorization"]["authorized"] is True
     assert authorized["rights"]["id"] == rights["id"]
     assert bare["effective_authorization"]["authorized"] is False
-    assert "Sin permiso" in bare["effective_authorization"]["reason"]
+    assert "No rights" in bare["effective_authorization"]["reason"]
 
     by_rights = client.get(f"{API}/sources", params={"rights_id": rights["id"]}).json()
     assert [s["id"] for s in by_rights] == [authorized["id"]]
@@ -184,7 +184,7 @@ def test_source_file_validation_hash_and_duplicates(client):
 
     folder = get_settings().storage_root / "incoming"
     target = folder / f"test-{uid()}.bin"
-    target.write_bytes(b"contenido de prueba")
+    target.write_bytes(b"test content")
     try:
         rel = f"incoming/{target.name}"
         body = {"name": f"Archivo {uid()}", "source_type": "local_file", "creator_name": "c"}
@@ -193,14 +193,14 @@ def test_source_file_validation_hash_and_duplicates(client):
         data = created.json()
         assert data["file_path"] == rel
         assert len(data["sha256_checksum"]) == 64
-        assert data["file_size_bytes"] == len(b"contenido de prueba")
-        dup = client.post(f"{API}/sources", json={**body, "name": "otro", "file_path": rel})
+        assert data["file_size_bytes"] == len(b"test content")
+        dup = client.post(f"{API}/sources", json={**body, "name": "other", "file_path": rel})
         assert dup.status_code == 409
-        # archivar libera el checksum para nuevos registros
+        # archiving frees the checksum for new records
         client.post(f"{API}/sources/{data['id']}/archive")
         assert (
             client.post(
-                f"{API}/sources", json={**body, "name": "otro", "file_path": rel}
+                f"{API}/sources", json={**body, "name": "other", "file_path": rel}
             ).status_code
             == 201
         )
@@ -249,7 +249,7 @@ def test_job_full_pipeline_with_valid_rights_never_publishes(client):
 
     blocked = set_status(client, job["id"], "published")
     assert blocked.status_code == 409
-    assert "Fase 1" in blocked.json()["detail"]
+    assert "disabled" in blocked.json()["detail"]
     assert client.get(f"{API}/jobs/{job['id']}").json()["status"] == "scheduled"
     events = {log["event"] for log in warning_logs(client, job["id"])}
     assert "job.publish_blocked" in events
@@ -259,16 +259,16 @@ def test_publish_blocked_from_any_state(client):
     job = make_job(client)
     response = set_status(client, job["id"], "published")
     assert response.status_code == 409
-    assert "deshabilitada" in response.json()["detail"]
+    assert "disabled" in response.json()["detail"]
     assert client.get(f"{API}/jobs/{job['id']}").json()["status"] == "received"
 
 
 def test_rights_guard_blocks_without_rights_with_warning_log(client):
-    source = make_source(client)  # sin Rights
+    source = make_source(client)  # without Rights
     job = make_job(client, source_id=source["id"])
     response = set_status(client, job["id"], "analyzing")
     assert response.status_code == 409
-    assert "derechos" in response.json()["detail"]
+    assert "rights" in response.json()["detail"]
     assert client.get(f"{API}/jobs/{job['id']}").json()["status"] == "received"
     logs = warning_logs(client, job["id"])
     assert [log["event"] for log in logs] == ["job.rights_blocked"]
@@ -296,7 +296,7 @@ def test_rights_guard_applies_to_later_stages_when_rights_lapse(client):
         assert set_status(client, job["id"], target).status_code == 200
     client.patch(f"{API}/rights/{rights['id']}", json={"verification_status": "revoked"})
     assert set_status(client, job["id"], "editing").status_code == 409
-    # estados no protegidos siguen disponibles (p. ej. rechazar)
+    # unprotected states remain available (e.g. reject)
     assert set_status(client, job["id"], "rejected").status_code == 200
 
 
@@ -311,9 +311,9 @@ def test_invalid_transitions_and_error_flow(client):
     assert set_status(client, job["id"], "approved").status_code == 409
     assert set_status(client, job["id"], "review").status_code == 409
 
-    failed = set_status(client, job["id"], "error", error_message="Fallo de prueba", progress=40)
+    failed = set_status(client, job["id"], "error", error_message="Test failure", progress=40)
     data = failed.json()
-    assert data["status"] == "error" and data["error_message"] == "Fallo de prueba"
+    assert data["status"] == "error" and data["error_message"] == "Test failure"
     assert data["progress"] == 40 and data["completed_at"]
 
     retried = set_status(client, job["id"], "received").json()

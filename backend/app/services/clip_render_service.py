@@ -1,8 +1,8 @@
-"""Motor de render de clips: subtítulos SRT y video vertical 9:16 con FFmpeg (NVENC o x264).
+"""Clip render engine: SRT subtitles and 9:16 vertical video with FFmpeg (NVENC or x264).
 
-FFmpeg se ejecuta SIEMPRE con lista de argumentos, `shell=False` y `cwd=STORAGE_ROOT`: las rutas
-que recibe (incluida la del filtro `subtitles`) son relativas y con `/`, lo que evita el problema
-clásico de Windows con `C:\\` y `:` dentro de un filtro de FFmpeg.
+FFmpeg ALWAYS runs with an argument list, `shell=False` and `cwd=STORAGE_ROOT`: the paths it
+receives (including the one in the `subtitles` filter) are relative and use `/`, which avoids
+the classic Windows problem with `C:\\` and `:` inside an FFmpeg filter.
 """
 
 import logging
@@ -17,7 +17,7 @@ from app.services.media_service import MediaProcessingError
 
 logger = logging.getLogger(__name__)
 
-RENDER_TIMEOUT_SECONDS = 1700  # por debajo del job_timeout del worker (1800 s)
+RENDER_TIMEOUT_SECONDS = 1700  # below the worker's job_timeout (1800 s)
 TARGET_WIDTH, TARGET_HEIGHT = 1080, 1920
 VIDEO_FILTER = (
     f"scale={TARGET_WIDTH}:{TARGET_HEIGHT}:force_original_aspect_ratio=increase,"
@@ -40,9 +40,9 @@ def subtitle_style() -> str:
 _SAFE_REL_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
 
 
-# --- subtítulos ----------------------------------------------------------------------------
+# --- subtitles -----------------------------------------------------------------------------
 def format_srt_timestamp(seconds: float) -> str:
-    """Segundos → `HH:MM:SS,mmm` (SRT estándar)."""
+    """Seconds -> `HH:MM:SS,mmm` (standard SRT)."""
     total_ms = max(0, round(seconds * 1000))
     hours, remainder = divmod(total_ms, 3_600_000)
     minutes, remainder = divmod(remainder, 60_000)
@@ -51,9 +51,9 @@ def format_srt_timestamp(seconds: float) -> str:
 
 
 def generate_clip_srt(segments: list[dict[str, Any]], start_sec: float, end_sec: float) -> str:
-    """SRT de los segmentos que se solapan con [start_sec, end_sec], relativo al inicio del clip.
+    """SRT of the segments overlapping [start_sec, end_sec], relative to the clip start.
 
-    Devuelve "" si no hay segmentos en el rango (el render omite entonces los subtítulos).
+    Returns "" if there are no segments in range (the render then skips subtitles).
     """
     length = end_sec - start_sec
     entries: list[str] = []
@@ -95,7 +95,7 @@ def encoder_args(encoder: str) -> list[str]:
         ]
     if encoder == "libx264":
         return ["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p"]
-    raise MediaProcessingError(f"Codificador de video no soportado: {encoder}")
+    raise MediaProcessingError(f"Unsupported video encoder: {encoder}")
 
 
 def _encoder_sequence(requested: str) -> list[str]:
@@ -115,7 +115,7 @@ def build_ffmpeg_args(
     video_filter = VIDEO_FILTER
     if subtitle_rel:
         if not _SAFE_REL_PATH.match(subtitle_rel):
-            raise MediaProcessingError("Ruta de subtítulos no válida")
+            raise MediaProcessingError("Invalid subtitle path")
         video_filter += f",subtitles='{subtitle_rel}':force_style='{subtitle_style()}'"
     args = [
         ffmpeg,
@@ -135,7 +135,7 @@ def build_ffmpeg_args(
     args += ["-af", AUDIO_FILTER] if has_audio else ["-an"]
     args += encoder_args(encoder)
     if has_audio:
-        # loudnorm resamplea internamente; fijar 48 kHz mantiene el MP4 compatible con navegadores.
+        # loudnorm resamples internally; pinning 48 kHz keeps the MP4 browser-compatible.
         args += ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
     args += ["-movflags", "+faststart", output_rel]
     return args
@@ -150,19 +150,19 @@ def render_clip_video(
     srt_text: str | None = None,
     encoder: str | None = None,
 ) -> dict[str, Any]:
-    """Renderiza el clip a 1080x1920 (MP4, +faststart) en `completed/{clip_id}.mp4`.
+    """Render the clip at 1080x1920 (MP4, +faststart) to `completed/{clip_id}.mp4`.
 
-    Se escribe primero en `processing/{job_id}.mp4` y se mueve de forma atómica; el temporal
-    se elimina siempre. Devuelve rutas relativas, codificador usado, tamaño y duración.
+    It is written first to `processing/{job_id}.mp4` and moved atomically; the temp file
+    is always removed. Returns relative paths, encoder used, size and duration.
     """
     if end_sec <= start_sec:
-        raise MediaProcessingError("end_sec debe ser mayor que start_sec")
+        raise MediaProcessingError("end_sec must be greater than start_sec")
     settings = get_settings()
     root = settings.storage_root
 
     source = storage.resolve_in_storage(source_file_path)
     if not source.is_file():
-        raise MediaProcessingError("El archivo de la fuente no existe en el almacenamiento")
+        raise MediaProcessingError("The source file does not exist in storage")
     source_rel = storage.to_relative(source)
     temp_rel = f"processing/{job_id}.mp4"
     final_rel = f"completed/{clip_id}.mp4"
@@ -172,13 +172,13 @@ def render_clip_video(
 
     info = media_service.probe_media(source)
     if not info["has_video"]:
-        raise MediaProcessingError("La fuente no contiene pista de video")
+        raise MediaProcessingError("The source has no video track")
     source_duration = info["duration_seconds"]
     if source_duration is not None:
         if start_sec >= source_duration:
-            raise MediaProcessingError("El inicio del clip supera la duración del video")
+            raise MediaProcessingError("The clip start exceeds the video duration")
         if end_sec > source_duration + 0.5:
-            raise MediaProcessingError("El fin del clip supera la duración del video")
+            raise MediaProcessingError("The clip end exceeds the video duration")
     has_audio = bool(info["has_audio"])
     ffmpeg = media_service.require_ffmpeg()
 
@@ -205,11 +205,11 @@ def render_clip_video(
             if index + 1 < len(candidates):
                 logger.warning("encoder failed, falling back encoder=%s", candidate)
         if encoder_used is None:
-            raise MediaProcessingError(f"ffmpeg no pudo renderizar el clip: {last_error}")
+            raise MediaProcessingError(f"ffmpeg could not render the clip: {last_error}")
 
         output_info = media_service.probe_media(temp_path)
         size = temp_path.stat().st_size
-        os.replace(temp_path, final_path)  # movimiento atómico dentro del mismo volumen
+        os.replace(temp_path, final_path)  # atomic move within the same volume
     except Exception:
         if srt_path is not None:
             srt_path.unlink(missing_ok=True)

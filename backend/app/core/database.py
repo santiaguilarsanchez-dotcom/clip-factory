@@ -1,4 +1,4 @@
-"""Engine, sesión y base declarativa de SQLAlchemy 2.0."""
+"""SQLAlchemy 2.0 engine, session and declarative base."""
 
 from collections.abc import Generator
 

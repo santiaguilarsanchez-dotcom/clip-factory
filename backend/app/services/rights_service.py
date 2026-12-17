@@ -1,4 +1,4 @@
-"""Servicio de derechos (Rights) y validación de vigencia."""
+"""Rights service and validity checks."""
 
 import uuid
 from datetime import datetime
@@ -23,44 +23,44 @@ class _RightsLike(Protocol):
 
 
 def is_rights_valid(rights: _RightsLike | None, now: datetime | None = None) -> tuple[bool, str]:
-    """Indica si un permiso está vigente y verificado, con el motivo en español."""
+    """Tell whether the rights are verified and current, with the reason in English."""
     if rights is None:
-        return False, "Sin permiso (Rights) asignado"
+        return False, "No rights (Rights) assigned"
     now = now or utcnow()
     status = rights.verification_status
     if status == VerificationStatus.PENDING:
-        return False, "El permiso está pendiente de verificación"
+        return False, "The rights are pending verification"
     if status == VerificationStatus.EXPIRED:
-        return False, "El permiso está vencido"
+        return False, "The rights have expired"
     if status == VerificationStatus.REVOKED:
-        return False, "El permiso fue revocado"
+        return False, "The rights were revoked"
     if status == VerificationStatus.AMBIGUOUS:
-        return False, "El permiso es ambiguo y requiere revisión"
+        return False, "The rights are ambiguous and need review"
     if rights.valid_from is not None and rights.valid_from > now:
-        return False, "El permiso aún no está vigente"
+        return False, "The rights are not yet in effect"
     if rights.valid_until is not None and rights.valid_until < now:
-        return False, "El permiso está vencido (valid_until ya pasó)"
-    return True, "Permiso verificado y vigente"
+        return False, "The rights have expired (valid_until has passed)"
+    return True, "Rights verified and current"
 
 
 def check_platform_allowed(rights: Any, platform: Any) -> tuple[bool, str]:
-    """Comprueba que la plataforma esté en `allowed_platforms` (lista vacía = sin restricción)."""
+    """Check that the platform is in `allowed_platforms` (empty list = no restriction)."""
     allowed = list(getattr(rights, "allowed_platforms", None) or [])
     if not allowed:
-        return True, "El permiso no restringe plataformas"
+        return True, "The rights do not restrict platforms"
     name = getattr(platform, "value", platform)
     if name in allowed:
-        return True, "Plataforma permitida por el permiso"
+        return True, "Platform allowed by the rights"
     return False, (
-        f"La plataforma '{name}' no está permitida por el acuerdo de derechos "
-        f"(permitidas: {', '.join(sorted(map(str, allowed)))})"
+        f"The platform '{name}' is not allowed by the rights agreement "
+        f"(allowed: {', '.join(sorted(map(str, allowed)))})"
     )
 
 
 def validate_rights_for_channel(
     rights: _RightsLike | None, platform: Any, now: datetime | None = None
 ) -> tuple[bool, str]:
-    """Estado verificado + vigencia (`is_rights_valid`) y plataforma del canal permitida."""
+    """Verified status + validity (`is_rights_valid`) and an allowed channel platform."""
     valid, reason = is_rights_valid(rights, now)
     if not valid:
         return False, reason
@@ -70,7 +70,7 @@ def validate_rights_for_channel(
 def get_rights(db: Session, rights_id: uuid.UUID) -> Rights:
     rights = db.get(Rights, rights_id)
     if rights is None:
-        raise NotFoundError("Rights no encontrado")
+        raise NotFoundError("Rights not found")
     return rights
 
 
@@ -118,7 +118,7 @@ def update_rights(db: Session, rights_id: uuid.UUID, data: RightsUpdate) -> Righ
         and rights.valid_until < rights.valid_from
     ):
         db.rollback()
-        raise BusinessValidationError("valid_until no puede ser anterior a valid_from")
+        raise BusinessValidationError("valid_until cannot be earlier than valid_from")
     record_log(
         db,
         LogLevel.INFO,

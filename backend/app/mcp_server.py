@@ -1,14 +1,14 @@
-"""Servidor MCP local de CLIP FACTORY (transporte stdio, sin puertos abiertos).
+"""Local MCP server for CLIP FACTORY (stdio transport, no open ports).
 
-Arranque:  python -m app.mcp_server   (lo lanza Claude Desktop; ver docs/SETUP.md)
+Start:  python -m app.mcp_server   (launched by Claude Desktop or Claude Code; see docs/SETUP.md)
 
-LÍMITES DE SEGURIDAD (duros, por diseño):
-  * NO hay herramientas para aprobar clips, publicar, crear/editar/revocar `Rights`, borrar
-    registros ni leer o escribir archivos arbitrarios. Aprobar es solo humano (Dashboard).
-  * Toda operación pasa por `app/services/` (mismas validaciones y guardián de derechos y
-    plataforma que la API); nunca hay SQL directo aquí.
-  * Las escrituras y los bloqueos se auditan en `system_logs` con `component="mcp"`.
-  * En stdio, stdout es el canal del protocolo JSON-RPC: los logs van SIEMPRE a stderr.
+SECURITY LIMITS (hard, by design):
+  * There are NO tools to approve clips, publish, create/edit/revoke `Rights`, delete
+    records, or read or write arbitrary files. Approving is human-only (Dashboard).
+  * Every operation goes through `app/services/` (same validations and rights and
+    platform guard as the API); there is never direct SQL here.
+  * Writes and blocked attempts are audited in `system_logs` with `component="mcp"`.
+  * On stdio, stdout is the JSON-RPC protocol channel: logs ALWAYS go to stderr.
 """
 
 import logging
@@ -63,28 +63,28 @@ LIST_LIMIT = 200
 PREVIEW_CHARS = 200
 TIME_TOLERANCE_SECONDS = 0.5
 
-# Reemplazable en pruebas (sesión transaccional) sin tocar las herramientas.
+# Replaceable in tests (transactional session) without touching the tools.
 session_factory = SessionLocal
 
 INSTRUCTIONS = (
-    "CLIP FACTORY: pipeline local de clips verticales a partir de contenido propio o autorizado. "
-    "Puedes consultar canales, fuentes, transcripciones, clips, trabajos y logs; proponer clips "
-    "candidatos (siempre en estado 'candidate'); y encolar transcripciones y renders. "
-    "NO puedes aprobar ni publicar clips, ni gestionar derechos (Rights): eso lo hace una "
-    "persona en el Dashboard. Todo clip renderizado queda en 'review' hasta esa aprobación."
+    "CLIP FACTORY: local pipeline that turns owned or authorized content into vertical clips. "
+    "You can query channels, sources, transcripts, clips, jobs and logs; propose candidate "
+    "clips (always in 'candidate' status); and enqueue transcriptions and renders. "
+    "You CANNOT approve or publish clips, or manage rights (Rights): a person does that in "
+    "the Dashboard. Every rendered clip stays in 'review' until that approval."
 )
 
 mcp = MCPServer("clip-factory", instructions=INSTRUCTIONS)
 
 
-# --- utilidades ----------------------------------------------------------------------------
+# --- helpers ---------------------------------------------------------------------------------
 def _open() -> AbstractContextManager[Session]:
     return session_factory()
 
 
 @contextmanager
 def _tool_errors() -> Iterator[None]:
-    """Convierte errores de negocio y de validación en errores de herramienta legibles."""
+    """Convert business and validation errors into readable tool errors."""
     try:
         yield
     except ToolError:
@@ -95,7 +95,7 @@ def _tool_errors() -> Iterator[None]:
         details = "; ".join(
             f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()
         )
-        raise ToolError(f"Datos no válidos: {details}") from exc
+        raise ToolError(f"Invalid data: {details}") from exc
 
 
 def _uuid(value: str | None, label: str) -> uuid.UUID | None:
@@ -104,7 +104,7 @@ def _uuid(value: str | None, label: str) -> uuid.UUID | None:
     try:
         return uuid.UUID(value)
     except ValueError as exc:
-        raise ToolError(f"{label} no es un UUID válido") from exc
+        raise ToolError(f"{label} is not a valid UUID") from exc
 
 
 def _enum(enum_cls: type, value: str | None, label: str):
@@ -114,7 +114,7 @@ def _enum(enum_cls: type, value: str | None, label: str):
         return enum_cls(value)
     except ValueError as exc:
         allowed = ", ".join(member.value for member in enum_cls)
-        raise ToolError(f"{label} no válido: {value!r}. Valores permitidos: {allowed}") from exc
+        raise ToolError(f"Invalid {label}: {value!r}. Allowed values: {allowed}") from exc
 
 
 def _audit(
@@ -140,19 +140,19 @@ def _audit(
 
 
 def _dispatcher() -> JobDispatcher:
-    """Dispatcher ARQ obligatorio: el servidor MCP no tiene bucle de BackgroundTasks."""
+    """Mandatory ARQ dispatcher: the MCP server has no BackgroundTasks loop."""
     dispatcher = get_job_dispatcher()
     if not isinstance(dispatcher, ArqJobDispatcher):
         raise ToolError(
-            "El servidor MCP requiere JOB_DISPATCHER_MODE=arq (Redis y worker ARQ en marcha)"
+            "The MCP server requires JOB_DISPATCHER_MODE=arq (Redis and the ARQ worker running)"
         )
     return dispatcher
 
 
-# --- herramientas de lectura (datos no sensibles) --------------------------------------------
+# --- read-only tools (non-sensitive data) ----------------------------------------------------
 @mcp.tool()
 def get_system_overview() -> dict[str, Any]:
-    """Resumen del sistema: salud, canales, fuentes, trabajos, clips y últimos logs."""
+    """System overview: health, channels, sources, jobs, clips and the latest logs."""
     with _tool_errors(), _open() as db:
         data = overview_service.get_overview(db).model_dump(mode="json")
         data["clips_by_status"] = clip_service.count_clips_by_status(db)
@@ -170,7 +170,7 @@ def get_system_overview() -> dict[str, Any]:
 
 @mcp.tool()
 def list_channels(status: str | None = None, platform: str | None = None) -> list[dict[str, Any]]:
-    """Lista canales. Filtros opcionales: status (active, paused, archived) y platform."""
+    """List channels. Optional filters: status (active, paused, archived) and platform."""
     with _tool_errors(), _open() as db:
         channels = channel_service.list_channels(
             db,
@@ -183,7 +183,7 @@ def list_channels(status: str | None = None, platform: str | None = None) -> lis
 
 @mcp.tool()
 def list_sources(status: str | None = None) -> list[dict[str, Any]]:
-    """Lista fuentes con su estado efectivo de autorización (Rights). Filtro: status."""
+    """List sources with their effective authorization status (Rights). Filter: status."""
     with _tool_errors(), _open() as db:
         sources = source_service.list_sources(
             db, status=_enum(SourceStatus, status, "status"), limit=LIST_LIMIT
@@ -193,7 +193,7 @@ def list_sources(status: str | None = None) -> list[dict[str, Any]]:
 
 @mcp.tool()
 def list_transcripts(source_id: str | None = None) -> list[dict[str, Any]]:
-    """Resumen de transcripciones (sin el texto completo; usa get_transcript para eso)."""
+    """Transcript summaries (without the full text; use get_transcript for that)."""
     with _tool_errors(), _open() as db:
         transcripts = transcript_service.list_transcripts(
             db, source_id=_uuid(source_id, "source_id"), limit=LIST_LIMIT
@@ -217,7 +217,7 @@ def list_transcripts(source_id: str | None = None) -> list[dict[str, Any]]:
 
 @mcp.tool()
 def get_transcript(transcript_id: str) -> dict[str, Any]:
-    """Transcripción completa: texto y segmentos {start, end, text} en segundos."""
+    """Full transcript: text and segments {start, end, text} in seconds."""
     with _tool_errors(), _open() as db:
         transcript = transcript_service.get_transcript(db, _uuid(transcript_id, "transcript_id"))
         return TranscriptRead.model_validate(transcript).model_dump(mode="json")
@@ -227,7 +227,7 @@ def get_transcript(transcript_id: str) -> dict[str, Any]:
 def list_clips(
     status: str | None = None, source_id: str | None = None, channel_id: str | None = None
 ) -> list[dict[str, Any]]:
-    """Lista clips. Filtros opcionales: status (candidate, review...), source_id, channel_id."""
+    """List clips. Optional filters: status (candidate, review...), source_id, channel_id."""
     with _tool_errors(), _open() as db:
         clips = clip_service.list_clips(
             db,
@@ -241,7 +241,7 @@ def list_clips(
 
 @mcp.tool()
 def list_jobs(status: str | None = None) -> list[dict[str, Any]]:
-    """Lista trabajos de procesamiento. Filtro opcional: status."""
+    """List processing jobs. Optional filter: status."""
     with _tool_errors(), _open() as db:
         jobs = job_service.list_jobs(
             db, status=_enum(JobStatus, status, "status"), limit=LIST_LIMIT
@@ -251,7 +251,7 @@ def list_jobs(status: str | None = None) -> list[dict[str, Any]]:
 
 @mcp.tool()
 def list_recent_logs(limit: int = 20, level: str | None = None) -> list[dict[str, Any]]:
-    """Últimos registros de auditoría (máx. 100). Filtro opcional: level (info, warning...)."""
+    """Latest audit log entries (max 100). Optional filter: level (info, warning...)."""
     with _tool_errors(), _open() as db:
         logs = overview_service.list_logs(
             db, level=_enum(LogLevel, level, "level"), limit=max(1, min(int(limit), 100))
@@ -259,7 +259,7 @@ def list_recent_logs(limit: int = 20, level: str | None = None) -> list[dict[str
         return [SystemLogRead.model_validate(entry).model_dump(mode="json") for entry in logs]
 
 
-# --- herramientas controladas de escritura (auditadas con component="mcp") ----------------------
+# --- controlled write tools (audited with component="mcp") ------------------------------------
 @mcp.tool()
 def propose_clip_candidate(
     source_id: str,
@@ -271,9 +271,9 @@ def propose_clip_candidate(
     editorial_score: float | None = None,
     editorial_reason: str | None = None,
 ) -> dict[str, Any]:
-    """Propone un clip. Siempre se crea en estado 'candidate'; un humano decide el resto.
+    """Propose a clip. It is always created in 'candidate' status; a human decides the rest.
 
-    Valida tiempos (end_sec > start_sec) y que la transcripción pertenezca a la fuente.
+    Validates times (end_sec > start_sec) and that the transcript belongs to the source.
     """
     with _tool_errors(), _open() as db:
         data = ClipCreate(
@@ -291,14 +291,14 @@ def propose_clip_candidate(
             limit = transcript.duration_seconds
             if limit is not None and data.end_sec > limit + TIME_TOLERANCE_SECONDS:
                 raise ToolError(
-                    f"end_sec ({data.end_sec}) supera la duración de la transcripción ({limit} s)"
+                    f"end_sec ({data.end_sec}) exceeds the transcript duration ({limit} s)"
                 )
         clip = clip_service.create_clip(db, data)
         _audit(
             db,
             LogLevel.INFO,
             "mcp.clip_proposed",
-            "Clip candidato propuesto desde MCP",
+            "Candidate clip proposed from MCP",
             "clip",
             clip.id,
             {
@@ -316,9 +316,9 @@ def propose_clip_candidate(
 def enqueue_transcription(
     source_id: str, channel_id: str | None = None, language: str | None = None
 ) -> dict[str, Any]:
-    """Encola la transcripción local de una fuente (mismo guardián de derechos que la API).
+    """Enqueue local transcription of a source (same rights guard as the API).
 
-    Falla sin encolar si faltan derechos, están vencidos o la plataforma no está permitida.
+    Fails without enqueuing if rights are missing, expired, or the platform is not allowed.
     """
     with _tool_errors(), _open() as db:
         sid = _uuid(source_id, "source_id")
@@ -335,22 +335,22 @@ def enqueue_transcription(
             db,
             LogLevel.INFO,
             "mcp.transcription_enqueued",
-            "Transcripción encolada desde MCP",
+            "Transcription enqueued from MCP",
             "processing_job",
             job.id,
             {"source_id": str(sid), "task": "run_transcribe_job"},
         )
         return {
             "job": JobRead.model_validate(job).model_dump(mode="json"),
-            "note": "Encolado en ARQ; el worker lo procesará y dejará un Transcript.",
+            "note": "Enqueued in ARQ; the worker will process it and produce a Transcript.",
         }
 
 
 @mcp.tool()
 def enqueue_clip_render(clip_id: str) -> dict[str, Any]:
-    """Encola el render 9:16 de un clip (mismo guardián de derechos que la API).
+    """Enqueue the 9:16 render of a clip (same rights guard as the API).
 
-    El clip termina SIEMPRE en 'review': aprobarlo es una decisión humana en el Dashboard.
+    The clip ALWAYS ends in 'review': approving it is a human decision in the Dashboard.
     """
     with _tool_errors(), _open() as db:
         cid = _uuid(clip_id, "clip_id")
@@ -364,27 +364,27 @@ def enqueue_clip_render(clip_id: str) -> dict[str, Any]:
             db,
             LogLevel.INFO,
             "mcp.clip_render_enqueued",
-            "Render de clip encolado desde MCP",
+            "Clip render enqueued from MCP",
             "processing_job",
             job.id,
             {"clip_id": str(cid), "task": "run_clip_render_job"},
         )
         return {
             "job": JobRead.model_validate(job).model_dump(mode="json"),
-            "note": "Encolado en ARQ. Al terminar, el clip queda en 'review' (aprobación humana).",
+            "note": "Enqueued in ARQ. When done, the clip stays in 'review' (human approval).",
         }
 
 
 def _audit_failure(
     db: Session, action: str, exc: AppError, entity_type: str, entity_id: uuid.UUID | None
 ) -> None:
-    """Auditoría de una operación MCP rechazada (409 por derechos/plataforma, 422, 503...)."""
+    """Audit of a rejected MCP operation (409 for rights/platform, 422, 503...)."""
     blocked = isinstance(exc, ConflictError)
     _audit(
         db,
         LogLevel.WARNING,
         f"mcp.{action}_{'blocked' if blocked else 'failed'}",
-        f"Operación {action} rechazada desde MCP: {exc.message}",
+        f"{action} operation rejected from MCP: {exc.message}",
         entity_type,
         entity_id,
         {"status_code": exc.status_code},
@@ -392,7 +392,7 @@ def _audit_failure(
 
 
 def main() -> None:
-    configure_logging(stream=sys.stderr)  # stdout es del protocolo JSON-RPC
+    configure_logging(stream=sys.stderr)  # stdout belongs to the JSON-RPC protocol
     logger.info("clip-factory MCP server starting transport=stdio")
     mcp.run(transport="stdio")
 

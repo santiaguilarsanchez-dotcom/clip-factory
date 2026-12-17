@@ -1,4 +1,4 @@
-"""Servicio de transcripciones: alta, consulta y auditoría."""
+"""Transcript service: creation, queries and auditing."""
 
 import uuid
 
@@ -16,7 +16,7 @@ COMPONENT = "transcript_service"
 def get_transcript(db: Session, transcript_id: uuid.UUID) -> Transcript:
     transcript = db.get(Transcript, transcript_id)
     if transcript is None:
-        raise NotFoundError("Transcripción no encontrada")
+        raise NotFoundError("Transcript not found")
     return transcript
 
 
@@ -34,9 +34,9 @@ def list_transcripts(
 
 def create_transcript(db: Session, data: TranscriptCreate) -> Transcript:
     if db.get(Source, data.source_id) is None:
-        raise NotFoundError("Fuente no encontrada")
+        raise NotFoundError("Source not found")
     if data.job_id is not None and db.get(ProcessingJob, data.job_id) is None:
-        raise NotFoundError("Trabajo no encontrado")
+        raise NotFoundError("Job not found")
     values = data.model_dump(mode="json")
     values["source_id"] = data.source_id
     values["job_id"] = data.job_id
@@ -49,7 +49,7 @@ def create_transcript(db: Session, data: TranscriptCreate) -> Transcript:
         LogLevel.INFO,
         "transcript.created",
         COMPONENT,
-        "Transcripción registrada",
+        "Transcript recorded",
         "transcript",
         transcript.id,
         {

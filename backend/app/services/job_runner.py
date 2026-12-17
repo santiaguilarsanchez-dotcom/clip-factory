@@ -1,8 +1,8 @@
-"""Ejecución de trabajos, compartida por los dispatchers y el worker ARQ.
+"""Job execution, shared by the dispatchers and the ARQ worker.
 
-Cada función abre su propia sesión (los workers no comparten sesión con la API), registra
-inicio, fin o error en `system_logs` y nunca propaga excepciones: un fallo deja el trabajo
-en `error` con un mensaje claro.
+Each function opens its own session (workers do not share a session with the API), records
+start, finish or error in `system_logs` and never propagates exceptions: a failure leaves the
+job in `error` with a clear message.
 """
 
 import logging
@@ -48,7 +48,7 @@ DEMO_PROGRESS_STEPS = (25, 60)
 def _failure_message(exc: Exception) -> str:
     if isinstance(exc, AppError):
         return exc.message
-    return f"Fallo inesperado en la ejecución del trabajo ({type(exc).__name__})"
+    return f"Unexpected failure while running the job ({type(exc).__name__})"
 
 
 def _skip(db: Session, job_id: uuid.UUID, reason: str) -> None:
@@ -82,7 +82,7 @@ def _mark_failed(session_factory: SessionFactory, job_id: uuid.UUID, exc: Except
             try:
                 job_service.transition_job(db, job_id, JobStatus.ERROR, error_message=message)
             except AppError:
-                pass  # el trabajo ya no admite 'error' (p. ej. estado terminal): solo queda el log
+                pass  # the job no longer accepts 'error' (terminal state): only the log remains
     except Exception as inner:  # noqa: BLE001
         logger.warning("job failure could not be recorded error_type=%s", type(inner).__name__)
 
@@ -92,22 +92,22 @@ def execute_demo_simulation(
     job_id: uuid.UUID,
     step_delay: float = 0.0,
 ) -> None:
-    """Simulación segura: progreso 25 → 60 → 100 y estado `candidate` (sin FFmpeg ni Whisper)."""
+    """Safe simulation: progress 25 -> 60 -> 100 and status `candidate` (no FFmpeg or Whisper)."""
     try:
         with session_factory() as db:
             job = db.get(ProcessingJob, job_id)
             if job is None:
-                _skip(db, job_id, "Trabajo no encontrado; se omite la ejecución")
+                _skip(db, job_id, "Job not found; skipping execution")
                 return
             if job.status not in (JobStatus.RECEIVED, JobStatus.ANALYZING):
-                _skip(db, job_id, f"El trabajo está en '{job.status.value}'; se omite la ejecución")
+                _skip(db, job_id, f"The job is in '{job.status.value}'; skipping execution")
                 return
             record_log(
                 db,
                 LogLevel.INFO,
                 "job.run_started",
                 COMPONENT,
-                "Ejecución de simulación iniciada",
+                "Simulation run started",
                 "processing_job",
                 job_id,
             )
@@ -126,7 +126,7 @@ def execute_demo_simulation(
                 LogLevel.INFO,
                 "job.run_completed",
                 COMPONENT,
-                "Ejecución de simulación completada",
+                "Simulation run completed",
                 "processing_job",
                 job_id,
             )
@@ -137,20 +137,20 @@ def execute_demo_simulation(
 
 
 def execute_transcribe(session_factory: SessionFactory, job_id: uuid.UUID) -> None:
-    """Extrae el audio (ffmpeg), transcribe (faster-whisper) y guarda el `Transcript`.
+    """Extract the audio (ffmpeg), transcribe (faster-whisper) and store the `Transcript`.
 
-    Progreso: 10 (en cola) → 30 (audio extraído) → 75 (transcrito) → 100 (`candidate`).
-    El WAV temporal de `storage/processing/` se elimina siempre.
+    Progress: 10 (queued) -> 30 (audio extracted) -> 75 (transcribed) -> 100 (`candidate`).
+    The temporary WAV in `storage/processing/` is always removed.
     """
     wav_path = None
     try:
         with session_factory() as db:
             job = db.get(ProcessingJob, job_id)
             if job is None:
-                _skip(db, job_id, "Trabajo no encontrado; se omite la transcripción")
+                _skip(db, job_id, "Job not found; skipping transcription")
                 return
             if job.status not in (JobStatus.RECEIVED, JobStatus.ANALYZING):
-                _skip(db, job_id, f"El trabajo está en '{job.status.value}'; se omite")
+                _skip(db, job_id, f"The job is in '{job.status.value}'; skipping")
                 return
 
             settings = get_settings()
@@ -160,7 +160,7 @@ def execute_transcribe(session_factory: SessionFactory, job_id: uuid.UUID) -> No
                 LogLevel.INFO,
                 "transcribe.started",
                 COMPONENT,
-                "Transcripción iniciada",
+                "Transcription started",
                 "processing_job",
                 job_id,
                 {"model": settings.whisper_model, "device": settings.whisper_device},
@@ -168,17 +168,17 @@ def execute_transcribe(session_factory: SessionFactory, job_id: uuid.UUID) -> No
             db.commit()
             if job.status == JobStatus.RECEIVED:
                 job_service.transition_job(db, job_id, JobStatus.ANALYZING, progress=10)
-            else:  # el permiso pudo cambiar desde que se encoló
+            else:  # the rights may have changed since it was enqueued
                 job_service.assert_job_rights(db, job, JobStatus.ANALYZING)
 
             if job.source_id is None:
-                raise BusinessValidationError("El trabajo de transcripción no tiene fuente")
+                raise BusinessValidationError("The transcription job has no source")
             source = source_service.get_source(db, job.source_id)
             if not source.file_path:
-                raise BusinessValidationError("La fuente no tiene file_path")
+                raise BusinessValidationError("The source has no file_path")
             source_file = storage.resolve_in_storage(source.file_path)
             if not source_file.is_file():
-                raise BusinessValidationError("El archivo de la fuente no existe en disco")
+                raise BusinessValidationError("The source file does not exist on disk")
 
             wav_path = storage.resolve_in_storage(f"processing/{job_id}.wav")
             media_service.extract_audio_wav(source_file, wav_path)
@@ -194,7 +194,7 @@ def execute_transcribe(session_factory: SessionFactory, job_id: uuid.UUID) -> No
             )
             job_service.set_progress(db, job_id, 75)
             if not result["full_text"]:
-                raise BusinessValidationError("No se detectó voz en el audio")
+                raise BusinessValidationError("No speech detected in the audio")
 
             transcript = transcript_service.create_transcript(
                 db,
@@ -232,7 +232,7 @@ def execute_transcribe(session_factory: SessionFactory, job_id: uuid.UUID) -> No
                 LogLevel.INFO,
                 "transcribe.completed",
                 COMPONENT,
-                "Transcripción completada",
+                "Transcription completed",
                 "processing_job",
                 job_id,
                 {**summary, "elapsed_seconds": round(time.monotonic() - started, 2)},
@@ -268,29 +268,29 @@ def _mark_clip_error(session_factory: SessionFactory, clip_id: uuid.UUID, messag
 
 
 def execute_clip_render(session_factory: SessionFactory, job_id: uuid.UUID) -> None:
-    """Renderiza un clip 9:16 (FFmpeg) y lo deja en `review` (revisión humana obligatoria).
+    """Render a 9:16 clip (FFmpeg) and leave it in `review` (mandatory human review).
 
-    Progreso: 10 (en cola) → 30 (subtítulos listos) → 80 (video renderizado) → 100 (`review`).
-    Nunca aprueba ni publica: tanto el clip como el trabajo terminan en `review`.
+    Progress: 10 (queued) -> 30 (subtitles ready) -> 80 (video rendered) -> 100 (`review`).
+    It never approves or publishes: both the clip and the job end in `review`.
     """
     clip_uuid: uuid.UUID | None = None
     try:
         with session_factory() as db:
             job = db.get(ProcessingJob, job_id)
             if job is None:
-                _skip(db, job_id, "Trabajo no encontrado; se omite el render")
+                _skip(db, job_id, "Job not found; skipping render")
                 return
             if job.status != JobStatus.EDITING:
-                _skip(db, job_id, f"El trabajo está en '{job.status.value}'; se omite el render")
+                _skip(db, job_id, f"The job is in '{job.status.value}'; skipping render")
                 return
             raw_clip_id = (job.input_payload or {}).get("clip_id")
             try:
                 clip_uuid = uuid.UUID(str(raw_clip_id))
             except ValueError as exc:
-                raise BusinessValidationError("El trabajo no tiene un clip_id válido") from exc
+                raise BusinessValidationError("The job has no valid clip_id") from exc
             clip = db.get(Clip, clip_uuid)
             if clip is None:
-                raise BusinessValidationError("Clip no encontrado")
+                raise BusinessValidationError("Clip not found")
 
             started = time.monotonic()
             record_log(
@@ -298,20 +298,20 @@ def execute_clip_render(session_factory: SessionFactory, job_id: uuid.UUID) -> N
                 LogLevel.INFO,
                 "clip.render_started",
                 COMPONENT,
-                "Render de clip iniciado",
+                "Clip render started",
                 "clip",
                 clip.id,
                 {"job_id": str(job_id)},
             )
             db.commit()
-            # El permiso pudo cambiar mientras el trabajo esperaba en la cola.
+            # The rights may have changed while the job was waiting in the queue.
             clip_service.assert_clip_rights(db, clip, clip.channel_id, "Render", ClipStatus.REVIEW)
 
             source = source_service.get_source(db, clip.source_id)
             if not source.file_path:
-                raise BusinessValidationError("La fuente no tiene file_path")
+                raise BusinessValidationError("The source has no file_path")
             if not storage.resolve_in_storage(source.file_path).is_file():
-                raise BusinessValidationError("El archivo de la fuente no existe en disco")
+                raise BusinessValidationError("The source file does not exist on disk")
 
             srt_text = None
             if clip.transcript_id is not None:
@@ -350,7 +350,7 @@ def execute_clip_render(session_factory: SessionFactory, job_id: uuid.UUID) -> N
                 LogLevel.INFO,
                 "clip.render_completed",
                 COMPONENT,
-                "Clip renderizado; pendiente de revisión humana",
+                "Clip rendered; pending human review",
                 "clip",
                 clip.id,
                 {**summary, "elapsed_seconds": round(time.monotonic() - started, 2)},

@@ -19,7 +19,7 @@ class LogLevel(enum.StrEnum):
 
 
 class SystemLog(UUIDPrimaryKeyMixin, Base):
-    """Auditoría. Nunca almacenar secretos en `message` ni en `metadata_json`."""
+    """Audit trail. Never store secrets in `message` or `metadata_json`."""
 
     __tablename__ = "system_logs"
 

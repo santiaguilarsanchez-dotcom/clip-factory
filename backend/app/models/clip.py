@@ -45,7 +45,7 @@ class Clip(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     end_sec: Mapped[float] = mapped_column(Float, nullable=False)
     editorial_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     editorial_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # Rutas relativas a STORAGE_ROOT (nunca absolutas).
+    # Paths relative to STORAGE_ROOT (never absolute).
     output_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     subtitle_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     aspect_ratio: Mapped[str] = mapped_column(

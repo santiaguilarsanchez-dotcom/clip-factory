@@ -1,7 +1,7 @@
-"""Datos semilla demo, idempotentes. Ejecutar con: python -m app.seed
+"""Idempotent demo seed data. Run with: python -m app.seed
 
-Todo registro lleva is_demo=True y prefijo [DEMO]. Se identifica por clave natural
-(slug, evidence_ref, nombre o demo_ref), por lo que repetir el comando no duplica nada.
+Every record has is_demo=True and a [DEMO] prefix. Records are identified by natural key
+(slug, evidence_ref, name or demo_ref), so running the command again duplicates nothing.
 """
 
 from datetime import timedelta
@@ -66,10 +66,10 @@ def _channels(db: Session, created: dict[str, int]) -> dict[str, Channel]:
                 name=name,
                 platform=platform,
                 topic=topic,
-                language="es",
+                language="en",
                 status=ChannelStatus.ACTIVE,
                 editorial_config={"tone": "demo", "max_clip_seconds": 60},
-                notes="[DEMO] Canal de demostración",
+                notes="[DEMO] Demo channel",
                 is_demo=True,
             )
             db.add(channel)
@@ -84,9 +84,9 @@ def _rights(db: Session, created: dict[str, int]) -> dict[str, Rights]:
     now = utcnow()
     specs = {
         "valid": dict(
-            holder_name="[DEMO] Creador Autorizado",
-            evidence_ref="[DEMO] contrato-demo-001",
-            scope="[DEMO] Clips cortos en YouTube Shorts, TikTok e Instagram Reels",
+            holder_name="[DEMO] Authorized Creator",
+            evidence_ref="[DEMO] demo-contract-001",
+            scope="[DEMO] Short clips on YouTube Shorts, TikTok and Instagram Reels",
             allowed_platforms=ALL_PLATFORMS,
             commercial_use_allowed=True,
             restrictions=None,
@@ -95,12 +95,12 @@ def _rights(db: Session, created: dict[str, int]) -> dict[str, Rights]:
             verification_status=VerificationStatus.VERIFIED,
         ),
         "expired": dict(
-            holder_name="[DEMO] Licencia Vencida",
-            evidence_ref="[DEMO] contrato-demo-002",
-            scope="[DEMO] Licencia que ya venció (sirve para probar el bloqueo)",
+            holder_name="[DEMO] Expired License",
+            evidence_ref="[DEMO] demo-contract-002",
+            scope="[DEMO] License that already expired (used to test the block)",
             allowed_platforms=["youtube_shorts"],
             commercial_use_allowed=False,
-            restrictions="[DEMO] Solo uso no comercial",
+            restrictions="[DEMO] Non-commercial use only",
             valid_from=now - timedelta(days=400),
             valid_until=now - timedelta(days=10),
             verification_status=VerificationStatus.EXPIRED,
@@ -121,9 +121,9 @@ def _rights(db: Session, created: dict[str, int]) -> dict[str, Rights]:
 
 def _sources(db: Session, rights: dict[str, Rights], created: dict[str, int]) -> dict[str, Source]:
     specs = {
-        "valid": ("[DEMO] Entrevista con permiso vigente", rights["valid"]),
-        "expired": ("[DEMO] Stream con permiso vencido", rights["expired"]),
-        "none": ("[DEMO] Podcast sin permiso asignado", None),
+        "valid": ("[DEMO] Interview with valid rights", rights["valid"]),
+        "expired": ("[DEMO] Stream with expired rights", rights["expired"]),
+        "none": ("[DEMO] Podcast with no rights assigned", None),
     }
     result: dict[str, Source] = {}
     for key, (name, source_rights) in specs.items():
@@ -132,8 +132,8 @@ def _sources(db: Session, rights: dict[str, Rights], created: dict[str, int]) ->
             source = Source(
                 name=name,
                 source_type=SourceType.DEMO,
-                creator_name="[DEMO] Creador de ejemplo",
-                description="[DEMO] Fuente de demostración sin archivo real",
+                creator_name="[DEMO] Sample creator",
+                description="[DEMO] Demo source without a real file",
                 status=SourceStatus.REGISTERED,
                 rights_id=source_rights.id if source_rights else None,
                 is_demo=True,
@@ -178,8 +178,8 @@ def _jobs(
             "started_at": now - timedelta(hours=5),
             "completed_at": now - timedelta(hours=4),
             "error_message": (
-                "[DEMO] Error simulado: la fuente tiene un permiso vencido; "
-                "se detuvo el análisis antes de procesar el contenido."
+                "[DEMO] Simulated error: the source has expired rights; "
+                "analysis was stopped before processing the content."
             ),
         },
     ]
@@ -197,7 +197,7 @@ def _jobs(
             priority=5,
             channel_id=channels[spec["channel"]].id,
             source_id=sources[spec["source"]].id,
-            input_payload={"demo_ref": spec["ref"], "note": "[DEMO] trabajo de ejemplo"},
+            input_payload={"demo_ref": spec["ref"], "note": "[DEMO] sample job"},
             progress=spec["progress"],
             error_message=spec.get("error_message"),
             started_at=spec.get("started_at"),
@@ -211,7 +211,7 @@ def _jobs(
 
 
 def seed_demo(db: Session) -> dict[str, int]:
-    """Crea los datos demo que falten. Devuelve cuántos registros creó de cada tipo."""
+    """Create any missing demo data. Returns how many records of each type were created."""
     created = {"channels": 0, "rights": 0, "sources": 0, "jobs": 0}
     channels = _channels(db, created)
     rights = _rights(db, created)
@@ -236,9 +236,9 @@ def main() -> None:
         created = seed_demo(db)
     total = sum(created.values())
     print(
-        f"Seed demo: {total} registros creados {created}"
+        f"Demo seed: {total} records created {created}"
         if total
-        else "Seed demo: sin cambios (ya existía)"
+        else "Demo seed: no changes (already present)"
     )
 
 

@@ -14,7 +14,7 @@ class ChannelCreate(BaseModel):
     slug: str | None = Field(default=None, min_length=1, max_length=120, pattern=SLUG_PATTERN)
     platform: ChannelPlatform
     topic: str = Field(min_length=1, max_length=200)
-    language: str = Field(default="es", min_length=2, max_length=10)
+    language: str = Field(default="en", min_length=2, max_length=10)
     status: ChannelStatus = ChannelStatus.ACTIVE
     editorial_config: dict[str, Any] = Field(default_factory=dict)
     notes: str | None = None
@@ -24,7 +24,7 @@ class ChannelCreate(BaseModel):
     @classmethod
     def _not_archived(cls, value: ChannelStatus) -> ChannelStatus:
         if value == ChannelStatus.ARCHIVED:
-            raise ValueError("Use POST /channels/{id}/archive para archivar")
+            raise ValueError("Use POST /channels/{id}/archive to archive")
         return value
 
 

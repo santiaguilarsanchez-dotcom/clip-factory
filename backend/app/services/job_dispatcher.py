@@ -1,7 +1,7 @@
 """JobDispatcher desacoplado (ADR-002).
 
-- `background`: BackgroundTasks de FastAPI (pruebas rápidas y deterministas).
-- `arq`: cola real sobre Redis; la ejecución la hace el worker (`app/worker.py`).
+- `background`: FastAPI BackgroundTasks (fast, deterministic tests).
+- `arq`: real queue on Redis; the worker (`app/worker.py`) does the execution.
 """
 
 import asyncio
@@ -37,7 +37,7 @@ ARQ_JOB_ID_PREFIX = "clip-factory:"
 
 
 def arq_job_id(job_id: uuid.UUID) -> str:
-    """Identificador ARQ estable: evita ejecuciones concurrentes duplicadas del mismo trabajo."""
+    """Stable ARQ identifier: avoids duplicate concurrent executions of the same job."""
     return f"{ARQ_JOB_ID_PREFIX}{job_id}"
 
 
@@ -49,11 +49,11 @@ class JobDispatcher(ABC):
         background_tasks: BackgroundTasks,
         task: str = DEMO_TASK,
     ) -> None:
-        """Encola la ejecución de un trabajo."""
+        """Enqueue the execution of a job."""
 
 
 class BackgroundTaskJobDispatcher(JobDispatcher):
-    """Simula progreso y avanza a 'candidate'. No llama FFmpeg, Whisper ni servicios externos."""
+    """Simulate progress and advance to 'candidate'. No FFmpeg, Whisper or external calls."""
 
     def __init__(
         self, session_factory: SessionFactory = SessionLocal, step_delay: float = 0.5
@@ -76,11 +76,11 @@ class BackgroundTaskJobDispatcher(JobDispatcher):
         elif task == CLIP_RENDER_TASK:
             background_tasks.add_task(job_runner.execute_clip_render, self._session_factory, job_id)
         else:
-            raise ServiceUnavailableError(f"El modo 'background' no soporta la tarea '{task}'")
+            raise ServiceUnavailableError(f"'background' mode does not support the task '{task}'")
 
 
 def _run_sync(coro: Coroutine[Any, Any, Any]) -> Any:
-    """Ejecuta una corrutina desde código síncrono (con o sin bucle de eventos activo)."""
+    """Run a coroutine from synchronous code (with or without an active event loop)."""
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -90,7 +90,7 @@ def _run_sync(coro: Coroutine[Any, Any, Any]) -> Any:
 
 
 class ArqJobDispatcher(JobDispatcher):
-    """Encola el trabajo en Redis para el worker ARQ (`arq app.worker.WorkerSettings`)."""
+    """Enqueue the job in Redis for the ARQ worker (`arq app.worker.WorkerSettings`)."""
 
     def __init__(
         self,
@@ -111,20 +111,20 @@ class ArqJobDispatcher(JobDispatcher):
         except (RedisError, OSError, TimeoutError) as exc:
             self._log_failure(job_id, exc)
             raise ServiceUnavailableError(
-                "No se pudo encolar el trabajo: Redis no responde. "
-                "Verifica que Docker esté en marcha y reintenta."
+                "Could not enqueue the job: Redis is not responding. "
+                "Check that Docker is running and try again."
             ) from exc
         if not queued:
             logger.info("job already queued in arq job_id=%s", job_id)
 
     async def _enqueue(self, job_id: uuid.UUID, task: str) -> bool:
-        # Un pool por encolado: no queda ligado a un bucle de eventos ya cerrado.
+        # One pool per enqueue: it is not tied to an event loop that may already be closed.
         pool = await create_pool(self._redis_settings)
         try:
             job = await pool.enqueue_job(task, str(job_id), _job_id=arq_job_id(job_id))
         finally:
             await pool.aclose()
-        return job is not None  # None: ya estaba encolado o en ejecución
+        return job is not None  # None: it was already enqueued or running
 
     def _log_failure(self, job_id: uuid.UUID, exc: Exception) -> None:
         logger.warning("arq enqueue failed error_type=%s", type(exc).__name__)
@@ -135,7 +135,7 @@ class ArqJobDispatcher(JobDispatcher):
                     LogLevel.ERROR,
                     "job.enqueue_failed",
                     "job_dispatcher",
-                    "No se pudo encolar el trabajo en Redis",
+                    "Could not enqueue the job in Redis",
                     "processing_job",
                     job_id,
                     {"error_type": type(exc).__name__},
@@ -148,7 +148,7 @@ class ArqJobDispatcher(JobDispatcher):
 
 
 def get_job_dispatcher() -> JobDispatcher:
-    """Dependencia FastAPI según JOB_DISPATCHER_MODE (reemplazable en pruebas)."""
+    """FastAPI dependency according to JOB_DISPATCHER_MODE (replaceable in tests)."""
     if get_settings().job_dispatcher_mode == "arq":
         return ArqJobDispatcher()
     return BackgroundTaskJobDispatcher()

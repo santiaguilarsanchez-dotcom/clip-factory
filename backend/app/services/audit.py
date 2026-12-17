@@ -1,4 +1,4 @@
-"""Auditoría en system_logs. Sanea claves sensibles antes de persistir."""
+"""Audit trail in system_logs. Sanitizes sensitive keys before persisting."""
 
 import uuid
 from typing import Any
@@ -12,7 +12,7 @@ REDACTED = "[REDACTED]"
 
 
 def sanitize_metadata(value: Any) -> Any:
-    """Reemplaza el valor de cualquier clave sensible (recursivo en dicts y listas)."""
+    """Replace the value of any sensitive key (recursive over dicts and lists)."""
     if isinstance(value, dict):
         clean: dict[str, Any] = {}
         for key, item in value.items():
@@ -36,7 +36,7 @@ def record_log(
     entity_id: uuid.UUID | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> SystemLog:
-    """Agrega un registro de auditoría a la sesión (flush, sin commit)."""
+    """Add an audit record to the session (flush, no commit)."""
     log = SystemLog(
         level=LogLevel(level),
         event=event,

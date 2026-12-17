@@ -32,7 +32,7 @@ class Channel(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         enum_column(ChannelPlatform), index=True, nullable=False
     )
     topic: Mapped[str] = mapped_column(String(200), nullable=False)
-    language: Mapped[str] = mapped_column(String(10), default="es", server_default="es")
+    language: Mapped[str] = mapped_column(String(10), default="en", server_default="en")
     status: Mapped[ChannelStatus] = mapped_column(
         enum_column(ChannelStatus),
         index=True,

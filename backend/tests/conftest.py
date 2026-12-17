@@ -1,4 +1,4 @@
-"""Fixtures: cada prueba corre en una transacción exterior que siempre se revierte."""
+"""Fixtures: each test runs inside an outer transaction that is always rolled back."""
 
 import os
 from contextlib import nullcontext

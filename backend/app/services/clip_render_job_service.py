@@ -1,4 +1,4 @@
-"""Solicitud de render de un clip: validaciones síncronas, guardián de derechos y encolado."""
+"""Clip render request: synchronous validations, rights guard and enqueueing."""
 
 import uuid
 from typing import TYPE_CHECKING
@@ -35,20 +35,20 @@ def request_render(
     source = source_service.get_source(db, clip.source_id)
 
     if clip.status == ClipStatus.RENDERING:
-        raise ConflictError("El clip ya se está renderizando")
+        raise ConflictError("The clip is already being rendered")
     if clip.status not in RENDERABLE_STATUSES:
         raise ConflictError(
-            f"Un clip en estado '{clip.status.value}' no se puede renderizar de nuevo; "
-            "devuélvelo antes a revisión"
+            f"A clip in status '{clip.status.value}' cannot be rendered again; "
+            "move it back to review first"
         )
 
-    # 422: la fuente debe tener un archivo real dentro de STORAGE_ROOT.
+    # 422: the source must have a real file inside STORAGE_ROOT.
     if not source.file_path:
-        raise BusinessValidationError("La fuente no tiene file_path: no hay video que renderizar")
+        raise BusinessValidationError("The source has no file_path: there is no video to render")
     if not storage.resolve_in_storage(source.file_path).is_file():
-        raise BusinessValidationError("El archivo de la fuente no existe en disco")
+        raise BusinessValidationError("The source file does not exist on disk")
 
-    # 409: guardián duro de derechos y plataforma (antes de crear nada).
+    # 409: hard rights and platform guard (before creating anything).
     clip_service.assert_clip_rights(db, clip, clip.channel_id, "Render", ClipStatus.RENDERING)
 
     job = ProcessingJob(
@@ -72,7 +72,7 @@ def request_render(
         LogLevel.INFO,
         "clip.render_queued",
         COMPONENT,
-        "Render de clip encolado",
+        "Clip render enqueued",
         "clip",
         clip.id,
         {"job_id": str(job.id), "from_status": previous.value},
@@ -82,7 +82,7 @@ def request_render(
         LogLevel.INFO,
         "job.created",
         COMPONENT,
-        "Trabajo de render creado",
+        "Render job created",
         "processing_job",
         job.id,
         {"job_type": "clip_render", "clip_id": str(clip.id)},

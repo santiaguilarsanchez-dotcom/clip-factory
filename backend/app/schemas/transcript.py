@@ -7,7 +7,7 @@ from app.models import TranscriptStatus
 
 
 class TranscriptSegment(BaseModel):
-    """Segmento estructurado de la transcripción (tiempos en segundos)."""
+    """Structured transcript segment (times in seconds)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -18,7 +18,7 @@ class TranscriptSegment(BaseModel):
     @model_validator(mode="after")
     def _end_not_before_start(self) -> "TranscriptSegment":
         if self.end < self.start:
-            raise ValueError("end no puede ser anterior a start")
+            raise ValueError("end cannot be earlier than start")
         return self
 
 
@@ -35,7 +35,7 @@ class TranscriptCreate(BaseModel):
 
 
 class TranscribeRequest(BaseModel):
-    """Cuerpo opcional de POST /sources/{id}/transcribe."""
+    """Optional body of POST /sources/{id}/transcribe."""
 
     model_config = ConfigDict(extra="forbid")
 

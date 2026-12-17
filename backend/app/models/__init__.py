@@ -1,4 +1,4 @@
-"""Importar todos los modelos aquí para que Alembic los detecte en Base.metadata."""
+"""Import every model here so Alembic detects them in Base.metadata."""
 
 from app.models.channel import Channel, ChannelPlatform, ChannelStatus
 from app.models.clip import Clip, ClipStatus

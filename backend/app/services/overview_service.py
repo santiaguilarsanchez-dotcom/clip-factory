@@ -1,4 +1,4 @@
-"""Resumen general, logs y configuración pública (sin secretos)."""
+"""General overview, logs and public settings (no secrets)."""
 
 import uuid
 
@@ -93,26 +93,33 @@ def get_public_settings() -> AppSettingsPublic:
         },
         storage=storage.storage_summary(),
         integrations={
-            "mcp": {"status": "planned", "detail": "Integración MCP prevista; no implementada"},
+            "mcp": {
+                "status": "available",
+                "detail": (
+                    "Local MCP server (stdio) with 11 tools: read-only queries plus audited "
+                    "actions (propose clips, enqueue transcription and render). It cannot "
+                    "approve, publish or manage rights."
+                ),
+            },
             "ffmpeg": {
                 "status": "available" if tools["ffmpeg"]["available"] else "not_found",
                 "detail": (
-                    tools["ffmpeg"]["version"] or "FFmpeg disponible"
+                    tools["ffmpeg"]["version"] or "FFmpeg available"
                     if tools["ffmpeg"]["available"]
-                    else "FFmpeg no está instalado o no está en el PATH (ver docs/SETUP.md)"
+                    else "FFmpeg is not installed or is not on the PATH (see docs/SETUP.md)"
                 ),
             },
             "whisper": {
                 "status": "configured",
                 "detail": (
-                    f"faster-whisper local: modelo {s.whisper_model}, "
-                    f"dispositivo {s.whisper_device}"
+                    f"Local faster-whisper: model {s.whisper_model}, "
+                    f"device {s.whisper_device}"
                 ),
             },
-            "n8n": {"status": "not_configured", "detail": "Previsto para fases futuras"},
+            "n8n": {"status": "not_configured", "detail": "Planned for future versions"},
             "publishing": {
                 "status": "disabled",
-                "detail": "La publicación real está deshabilitada en la Fase 1",
+                "detail": "Real publishing is disabled by design: approval stays with a human",
             },
         },
     )

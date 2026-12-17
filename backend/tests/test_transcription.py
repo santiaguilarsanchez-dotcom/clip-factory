@@ -1,7 +1,7 @@
-"""Extracción de audio (ffmpeg), transcripción (faster-whisper) y /sources/{id}/transcribe.
+"""Audio extraction (ffmpeg), transcription (faster-whisper) and /sources/{id}/transcribe.
 
-Todo es determinista y rápido: ffmpeg/ffprobe se simulan con `subprocess.run` falso y
-faster-whisper con modelos falsos; no se descarga ningún modelo.
+Everything is deterministic and fast: ffmpeg/ffprobe are simulated with a fake `subprocess.run` and
+faster-whisper with fake models; no model is downloaded.
 """
 
 import asyncio
@@ -34,10 +34,10 @@ from .test_api import API, make_channel, make_job, make_rights, make_source, uid
 RESULT = {
     "language": "es",
     "duration_seconds": 3.0,
-    "full_text": "hola mundo",
+    "full_text": "hello world",
     "segments": [
-        {"start": 0.0, "end": 1.5, "text": "hola"},
-        {"start": 1.5, "end": 3.0, "text": "mundo"},
+        {"start": 0.0, "end": 1.5, "text": "hello"},
+        {"start": 1.5, "end": 3.0, "text": "world"},
     ],
     "model_name": "tiny-test",
     "device_used": "cuda",
@@ -47,13 +47,13 @@ RESULT = {
 
 @pytest.fixture
 def media_file():
-    """Crea archivos de prueba reales dentro de storage/incoming y los borra al final."""
+    """Create real test files inside storage/incoming and delete them at the end."""
     created: list[Path] = []
     folder = get_settings().storage_root / "incoming"
 
     def make() -> str:
         path = folder / f"tmp_test_{uid()}.wav"
-        path.write_bytes(uuid.uuid4().bytes)  # contenido único: sin duplicados por SHA-256
+        path.write_bytes(uuid.uuid4().bytes)  # unique content: no SHA-256 duplicates
         created.append(path)
         return f"incoming/{path.name}"
 
@@ -64,7 +64,7 @@ def media_file():
 
 @pytest.fixture
 def pipeline(monkeypatch):
-    """Sustituye ffmpeg y faster-whisper; registra llamadas y estado del WAV temporal."""
+    """Replace ffmpeg and faster-whisper; record calls and the state of the temporary WAV."""
     state = SimpleNamespace(
         extract_calls=[],
         transcribe_calls=[],
@@ -113,7 +113,7 @@ def wav_for(job_id) -> Path:
     return get_settings().storage_root / "processing" / f"{job_id}.wav"
 
 
-# --- validación síncrona (422 / 404) ---------------------------------------------------------
+# --- synchronous validation (422 / 404) ---------------------------------------------------------
 def test_transcribe_requires_file_path(client):
     source = make_source(client, make_rights(client)["id"])
     response = transcribe(client, source["id"])
@@ -128,7 +128,7 @@ def test_transcribe_requires_file_on_disk(client):
     )
     response = transcribe(client, source["id"])
     assert response.status_code == 422
-    assert "no existe" in response.json()["detail"]
+    assert "does not exist" in response.json()["detail"]
     assert client.get(f"{API}/jobs", params={"source_id": source["id"]}).json() == []
 
 
@@ -141,7 +141,7 @@ def test_transcribe_unknown_source_channel_and_bad_body(client, media_file):
     assert client.get(f"{API}/jobs", params={"source_id": source["id"]}).json() == []
 
 
-# --- guardián duro de derechos (409) ---------------------------------------------------------
+# --- hard rights guard (409) ---------------------------------------------------------
 @pytest.mark.parametrize(
     "rights_over",
     [
@@ -155,7 +155,7 @@ def test_transcribe_blocked_by_invalid_rights(client, media_file, pipeline, righ
     source = source_with_file(client, media_file, make_rights(client, **rights_over))
     response = transcribe(client, source["id"])
     assert response.status_code == 409
-    assert "derechos" in response.json()["detail"]
+    assert "rights" in response.json()["detail"]
     assert client.get(f"{API}/jobs", params={"source_id": source["id"]}).json() == []
     assert [w["event"] for w in warning_logs(client, source["id"])] == ["transcribe.rights_blocked"]
     assert pipeline.extract_calls == [] and pipeline.transcribe_calls == []
@@ -193,7 +193,7 @@ def test_transcribe_end_to_end_creates_transcript_and_cleans_wav(client, media_f
     assert queued["progress"] == 10 and queued["priority"] == 3
     assert queued["channel_id"] == channel["id"] and queued["source_id"] == source["id"]
 
-    job = get_job(client, queued["id"])  # el dispatcher de pruebas ya ejecutó el worker
+    job = get_job(client, queued["id"])  # the test dispatcher already ran the worker
     assert job["status"] == "candidate" and job["progress"] == 100
     assert job["completed_at"] and job["error_message"] is None
 
@@ -201,7 +201,7 @@ def test_transcribe_end_to_end_creates_transcript_and_cleans_wav(client, media_f
     assert len(transcripts) == 1
     transcript = transcripts[0]
     assert transcript["status"] == "completed" and transcript["job_id"] == queued["id"]
-    assert transcript["full_text"] == "hola mundo" and transcript["language"] == "es"
+    assert transcript["full_text"] == "hello world" and transcript["language"] == "es"
     assert transcript["segments"] == RESULT["segments"]
     assert transcript["duration_seconds"] == 3.0
     assert transcript["model_name"] == get_settings().whisper_model
@@ -216,7 +216,7 @@ def test_transcribe_end_to_end_creates_transcript_and_cleans_wav(client, media_f
         "model_name": get_settings().whisper_model,
     }
 
-    # el audio se extrajo a storage/processing/{job_id}.wav y se eliminó
+    # the audio was extracted to storage/processing/{job_id}.wav and removed
     ((src, out),) = pipeline.extract_calls
     assert src.name == Path(source["file_path"]).name
     assert out == wav_for(queued["id"]) and pipeline.wav_existed is True
@@ -242,12 +242,12 @@ def test_transcribe_without_channel_or_body_uses_defaults(client, media_file, pi
 
 
 def test_transcribe_failure_marks_error_and_still_removes_wav(client, media_file, pipeline):
-    pipeline.transcribe_error = transcription_service.TranscriptionError("modelo no disponible")
+    pipeline.transcribe_error = transcription_service.TranscriptionError("model unavailable")
     source = source_with_file(client, media_file)
     job_id = transcribe(client, source["id"]).json()["id"]
 
     job = get_job(client, job_id)
-    assert job["status"] == "error" and job["error_message"] == "modelo no disponible"
+    assert job["status"] == "error" and job["error_message"] == "model unavailable"
     assert pipeline.wav_existed is True and not wav_for(job_id).exists()
     assert client.get(f"{API}/transcripts", params={"source_id": source["id"]}).json() == []
     error_logs = client.get(f"{API}/logs", params={"entity_id": job_id, "level": "error"}).json()
@@ -255,7 +255,7 @@ def test_transcribe_failure_marks_error_and_still_removes_wav(client, media_file
 
 
 def test_ffmpeg_missing_gives_clear_error(client, media_file, pipeline):
-    pipeline.extract_error = media_service.MediaToolNotFoundError("ffmpeg no está instalado")
+    pipeline.extract_error = media_service.MediaToolNotFoundError("ffmpeg is not installed")
     source = source_with_file(client, media_file)
     job = get_job(client, transcribe(client, source["id"]).json()["id"])
     assert job["status"] == "error" and "ffmpeg" in job["error_message"]
@@ -263,7 +263,7 @@ def test_ffmpeg_missing_gives_clear_error(client, media_file, pipeline):
 
 
 def test_unexpected_errors_do_not_leak_details(client, media_file, pipeline):
-    pipeline.transcribe_error = RuntimeError(r"fallo en C:\secreto\ruta\modelo.bin")
+    pipeline.transcribe_error = RuntimeError(r"failure in C:\secret\path\model.bin")
     source = source_with_file(client, media_file)
     job = get_job(client, transcribe(client, source["id"]).json()["id"])
     assert job["status"] == "error" and "RuntimeError" in job["error_message"]
@@ -274,7 +274,7 @@ def test_silence_is_reported_as_error(client, media_file, pipeline):
     pipeline.result = {**RESULT, "full_text": "", "segments": []}
     source = source_with_file(client, media_file)
     job = get_job(client, transcribe(client, source["id"]).json()["id"])
-    assert job["status"] == "error" and "voz" in job["error_message"]
+    assert job["status"] == "error" and "speech" in job["error_message"]
     assert client.get(f"{API}/transcripts", params={"source_id": source["id"]}).json() == []
 
 
@@ -294,7 +294,7 @@ def test_worker_rechecks_rights_when_job_runs(client, db_session, media_file, pi
     asyncio.run(run_transcribe_job(ctx, job_id))
 
     job = get_job(client, job_id)
-    assert job["status"] == "error" and "derechos" in job["error_message"]
+    assert job["status"] == "error" and "rights" in job["error_message"]
     assert pipeline.extract_calls == [] and not wav_for(job_id).exists()
     assert "job.rights_blocked" in {w["event"] for w in warning_logs(client, job_id)}
 
@@ -442,7 +442,7 @@ def test_probe_media_audio_only_and_invalid(fake_subprocess, media_file):
     with pytest.raises(media_service.MediaProcessingError):
         media_service.probe_media(path)
     fake_subprocess.behaviour.returncode = 0
-    fake_subprocess.behaviour.stdout = "no es json"
+    fake_subprocess.behaviour.stdout = "not json"
     with pytest.raises(media_service.MediaProcessingError):
         media_service.probe_media(path)
     with pytest.raises(media_service.MediaProcessingError):
@@ -470,10 +470,10 @@ class FakeModel:
         self.label = label
 
     def transcribe(self, audio, language=None, beam_size=5):
-        assert hasattr(audio, "dtype") and audio.dtype.name == "float32"  # arreglo, no ruta
+        assert hasattr(audio, "dtype") and audio.dtype.name == "float32"  # array, not a path
         segments = [
-            SimpleNamespace(start=0.12345, end=1.98765, text="  hola  "),
-            SimpleNamespace(start=2.0, end=3.0, text=" mundo "),
+            SimpleNamespace(start=0.12345, end=1.98765, text="  hello  "),
+            SimpleNamespace(start=2.0, end=3.0, text=" world "),
         ]
         info = SimpleNamespace(language=language or "es", duration=3.0004)
         return iter(segments), info
@@ -490,7 +490,7 @@ def write_wav(path: Path, *, rate: int = 16000, channels: int = 1, samples: int 
 
 @pytest.fixture
 def wav():
-    """WAV válido (16 kHz mono s16le) dentro de storage/processing; se borra al final."""
+    """Valid WAV (16 kHz mono s16le) inside storage/processing; deleted at the end."""
     path = write_wav(get_settings().storage_root / "processing" / f"tmp_test_{uid()}.wav")
     yield path
     path.unlink(missing_ok=True)
@@ -517,10 +517,10 @@ def test_transcribe_audio_auto_prefers_cuda_float16(wav, loader):
     assert loader.calls == [("tiny", "cuda", "float16")]
     assert result["language"] == "es" and result["duration_seconds"] == 3.0
     assert result["segments"] == [
-        {"start": 0.123, "end": 1.988, "text": "hola"},
-        {"start": 2.0, "end": 3.0, "text": "mundo"},
+        {"start": 0.123, "end": 1.988, "text": "hello"},
+        {"start": 2.0, "end": 3.0, "text": "world"},
     ]
-    assert result["full_text"] == "hola mundo" and result["model_name"] == "tiny"
+    assert result["full_text"] == "hello world" and result["model_name"] == "tiny"
 
 
 def test_transcribe_audio_auto_falls_back_to_cpu_int8(wav, loader):
@@ -552,14 +552,14 @@ def test_transcribe_audio_explicit_devices(wav, loader):
     with pytest.raises(transcription_service.TranscriptionError):
         transcription_service.transcribe_audio(
             wav, "m", "cuda", "auto"
-        )  # sin fallback si es explícito
+        )  # no fallback if explicit
 
 
 def test_transcribe_audio_both_devices_failing_raises_clear_error(wav, loader):
     loader.behaviour.fail_on = {"cuda", "cpu"}
     with pytest.raises(transcription_service.TranscriptionError) as error:
         transcription_service.transcribe_audio(wav, "m", "auto", "auto")
-    assert "RuntimeError" in error.value.message and "no disponible" not in error.value.message
+    assert "RuntimeError" in error.value.message and "unavailable" not in error.value.message
 
 
 def test_transcribe_audio_rejects_missing_or_outside_files(loader, tmp_path):
@@ -573,7 +573,7 @@ def test_transcribe_audio_rejects_missing_or_outside_files(loader, tmp_path):
 
 def test_find_cuda_dll_dirs_finds_installed_nvidia_wheels():
     if not transcription_service.cuda_runtime_installed():
-        pytest.skip("nvidia-cublas/cudnn no instalados")
+        pytest.skip("nvidia-cublas/cudnn not installed")
     names = {path.parent.name for path in transcription_service.find_cuda_dll_dirs()}
     assert {"cublas", "cudnn"} <= names
 
@@ -617,12 +617,12 @@ def test_load_wav_samples_rejects_wrong_formats(tmp_path):
         with pytest.raises(transcription_service.TranscriptionError):
             transcription_service.load_wav_samples(bad)
     not_wav = tmp_path / "x.wav"
-    not_wav.write_bytes(b"esto no es un wav")
+    not_wav.write_bytes(b"this is not a wav")
     with pytest.raises(transcription_service.TranscriptionError):
         transcription_service.load_wav_samples(not_wav)
 
 
-# --- configuración y exposición pública ---------------------------------------------------
+# --- configuration and public exposure ---------------------------------------------------
 def test_whisper_and_ffmpeg_settings_validation():
     settings = get_settings()
     assert settings.whisper_device in {"auto", "cuda", "cpu"}
@@ -670,7 +670,7 @@ def test_health_reports_tools_without_changing_status_contract(client, monkeypat
     )
     health = client.get(f"{API}/health").json()
     assert set(health["checks"]) == {"database", "redis", "storage"}
-    assert health["status"] == "ok"  # ffmpeg ausente no degrada el estado
+    assert health["status"] == "ok"  # a missing ffmpeg does not degrade the status
     assert health["tools"]["ffmpeg"]["available"] is False
 
 
@@ -683,4 +683,4 @@ def test_background_dispatcher_supports_transcribe_task():
     BackgroundTaskJobDispatcher().dispatch(uuid.uuid4(), tasks, "run_transcribe_job")
     assert len(tasks.tasks) == 1
     with pytest.raises(ServiceUnavailableError):
-        BackgroundTaskJobDispatcher().dispatch(uuid.uuid4(), tasks, "otra_tarea")
+        BackgroundTaskJobDispatcher().dispatch(uuid.uuid4(), tasks, "other_task")

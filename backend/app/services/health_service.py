@@ -1,4 +1,4 @@
-"""Verificaciones en vivo de dependencias (usadas por /health y /overview)."""
+"""Live dependency checks (used by /health and /overview)."""
 
 import logging
 from typing import Any
@@ -19,7 +19,7 @@ def check_database() -> dict[str, Any]:
         return {"status": "ok"}
     except Exception as exc:  # noqa: BLE001
         logger.warning("health database check failed error_type=%s", type(exc).__name__)
-        return {"status": "error", "detail": "no se pudo consultar PostgreSQL"}
+        return {"status": "error", "detail": "could not query PostgreSQL"}
 
 
 def check_redis() -> dict[str, Any]:
@@ -38,7 +38,7 @@ def check_redis() -> dict[str, Any]:
         return {"status": "ok"}
     except Exception as exc:  # noqa: BLE001
         logger.warning("health redis check failed error_type=%s", type(exc).__name__)
-        return {"status": "error", "detail": "no se pudo hacer PING a Redis"}
+        return {"status": "error", "detail": "could not PING Redis"}
 
 
 def check_storage() -> dict[str, Any]:

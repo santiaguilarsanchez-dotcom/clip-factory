@@ -1,4 +1,4 @@
-"""Servicio de trabajos: CRUD, máquina de estados, control de derechos y bloqueo de Fase 1."""
+"""Job service: CRUD, state machine, rights control and the publishing block."""
 
 import uuid
 from typing import TYPE_CHECKING, Any
@@ -33,8 +33,8 @@ if TYPE_CHECKING:
 COMPONENT = "job_service"
 
 PUBLISH_DISABLED_MESSAGE = (
-    "La publicación real está deshabilitada en la Fase 1: "
-    "un trabajo no puede pasar al estado 'published'"
+    "Real publishing is disabled in this version: "
+    "a job cannot move to the 'published' state"
 )
 
 ALLOWED_TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
@@ -54,7 +54,7 @@ ALLOWED_TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
     JobStatus.ERROR: frozenset({JobStatus.RECEIVED, JobStatus.REJECTED}),
 }
 
-# Transiciones que exigen una fuente con Rights verificado y vigente.
+# Transitions that require a source with verified, current Rights.
 RIGHTS_GUARDED_STATUSES = frozenset(
     {JobStatus.ANALYZING, JobStatus.EDITING, JobStatus.APPROVED, JobStatus.SCHEDULED}
 )
@@ -64,7 +64,7 @@ TERMINAL_STATUSES = frozenset({JobStatus.PUBLISHED, JobStatus.REJECTED, JobStatu
 def get_job(db: Session, job_id: uuid.UUID) -> ProcessingJob:
     job = db.get(ProcessingJob, job_id)
     if job is None:
-        raise NotFoundError("Trabajo no encontrado")
+        raise NotFoundError("Job not found")
     return job
 
 
@@ -91,9 +91,9 @@ def list_jobs(
 
 def create_job(db: Session, data: JobCreate) -> ProcessingJob:
     if data.channel_id is not None and db.get(Channel, data.channel_id) is None:
-        raise NotFoundError("Canal no encontrado")
+        raise NotFoundError("Channel not found")
     if data.source_id is not None and db.get(Source, data.source_id) is None:
-        raise NotFoundError("Fuente no encontrada")
+        raise NotFoundError("Source not found")
     job = ProcessingJob(**data.model_dump())
     db.add(job)
     db.flush()
@@ -102,7 +102,7 @@ def create_job(db: Session, data: JobCreate) -> ProcessingJob:
         LogLevel.INFO,
         "job.created",
         COMPONENT,
-        "Trabajo creado",
+        "Job created",
         "processing_job",
         job.id,
         {"job_type": job.job_type.value},
@@ -119,7 +119,7 @@ def _block(
     message: str,
     target: JobStatus,
 ) -> None:
-    """Registra un warning (persistido) y lanza 409."""
+    """Record a warning (persisted) and raise 409."""
     record_log(
         db,
         LogLevel.WARNING,
@@ -135,17 +135,19 @@ def _block(
 
 
 def assert_job_rights(db: Session, job: ProcessingJob, target: JobStatus) -> None:
-    """Guardián de derechos y plataforma de un trabajo con fuente; 409 + warning si falla."""
+    """Rights and platform guard for a job with a source; 409 + warning on failure."""
     if job.source_id is None:
         return
     source = db.get(Source, job.source_id, options=[selectinload(Source.rights)])
-    authorized, reason = source_authorization(source) if source else (False, "La fuente no existe")
+    authorized, reason = (
+        source_authorization(source) if source else (False, "The source does not exist")
+    )
     if not authorized:
         _block(
             db,
             job,
             "job.rights_blocked",
-            f"Transición a '{target.value}' bloqueada por control de derechos: {reason}",
+            f"Transition to '{target.value}' blocked by rights control: {reason}",
             target,
         )
     if job.channel_id is not None and source is not None:
@@ -157,7 +159,7 @@ def assert_job_rights(db: Session, job: ProcessingJob, target: JobStatus) -> Non
                     db,
                     job,
                     "job.platform_blocked",
-                    f"Transición a '{target.value}' bloqueada por control de derechos: {reason}",
+                    f"Transition to '{target.value}' blocked by rights control: {reason}",
                     target,
                 )
 
@@ -172,24 +174,24 @@ def transition_job(
     mark_completed: bool = False,
     output_payload: dict[str, Any] | None = None,
 ) -> ProcessingJob:
-    """`mark_completed` fija `completed_at` al cerrar una ejecución (estado no terminal)."""
+    """`mark_completed` sets `completed_at` when closing a run (non-terminal state)."""
     job = get_job(db, job_id)
     current = job.status
 
     if target == JobStatus.PUBLISHED:
         _block(db, job, "job.publish_blocked", PUBLISH_DISABLED_MESSAGE, target)
     if target == current:
-        raise ConflictError(f"El trabajo ya está en estado '{current.value}'")
+        raise ConflictError(f"The job is already in status '{current.value}'")
     if target not in ALLOWED_TRANSITIONS[current]:
         _block(
             db,
             job,
             "job.transition_invalid",
-            f"Transición no permitida: '{current.value}' -> '{target.value}'",
+            f"Transition not allowed: '{current.value}' -> '{target.value}'",
             target,
         )
     if progress is not None and not 0 <= progress <= 100:
-        raise BusinessValidationError("progress debe estar entre 0 y 100")
+        raise BusinessValidationError("progress must be between 0 and 100")
 
     if target in RIGHTS_GUARDED_STATUSES:
         assert_job_rights(db, job, target)
@@ -204,7 +206,7 @@ def transition_job(
         job.started_at = now
     job.completed_at = now if (target in TERMINAL_STATUSES or mark_completed) else None
     if target == JobStatus.ERROR:
-        job.error_message = (error_message or "Error no especificado")[:2000]
+        job.error_message = (error_message or "Unspecified error")[:2000]
     elif current == JobStatus.ERROR:
         job.error_message = None
         if target == JobStatus.RECEIVED:
@@ -216,7 +218,7 @@ def transition_job(
         LogLevel.ERROR if target == JobStatus.ERROR else LogLevel.INFO,
         "job.status_changed",
         COMPONENT,
-        f"Trabajo: '{current.value}' -> '{target.value}'",
+        f"Job: '{current.value}' -> '{target.value}'",
         "processing_job",
         job.id,
         {"from_status": current.value, "to_status": target.value, "progress": job.progress},
@@ -228,7 +230,7 @@ def transition_job(
 
 def set_progress(db: Session, job_id: uuid.UUID, progress: int) -> ProcessingJob:
     if not 0 <= progress <= 100:
-        raise BusinessValidationError("progress debe estar entre 0 y 100")
+        raise BusinessValidationError("progress must be between 0 and 100")
     job = get_job(db, job_id)
     job.progress = progress
     db.commit()
@@ -242,17 +244,17 @@ def simulate_job(
     dispatcher: "JobDispatcher",
     background_tasks: BackgroundTasks,
 ) -> ProcessingJob:
-    """Inicia la simulación segura: primer paso síncrono (con control de derechos)."""
+    """Start the safe simulation: synchronous first step (with rights control)."""
     job = get_job(db, job_id)
     if job.status != JobStatus.RECEIVED:
-        raise ConflictError("Solo se pueden simular trabajos en estado 'received'")
+        raise ConflictError("Only jobs in 'received' status can be simulated")
     job = transition_job(db, job_id, JobStatus.ANALYZING, progress=10)
     record_log(
         db,
         LogLevel.INFO,
         "job.simulation_queued",
         COMPONENT,
-        "Simulación segura encolada (sin FFmpeg, Whisper ni servicios externos)",
+        "Safe simulation enqueued (no FFmpeg, Whisper or external services)",
         "processing_job",
         job.id,
     )
@@ -260,7 +262,7 @@ def simulate_job(
     try:
         dispatcher.dispatch(job.id, background_tasks)
     except ServiceUnavailableError as exc:
-        # El trabajo no quedó encolado: no dejarlo atascado en 'analyzing'.
+        # The job was not enqueued: do not leave it stuck in 'analyzing'.
         transition_job(db, job_id, JobStatus.ERROR, error_message=exc.message)
         raise
     return job

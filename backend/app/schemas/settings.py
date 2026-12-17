@@ -30,7 +30,7 @@ class WhisperPublic(BaseModel):
 
 
 class AppSettingsPublic(BaseModel):
-    """Solo configuración no sensible: nunca contraseñas, tokens ni rutas del sistema."""
+    """Non-sensitive settings only: never passwords, tokens or system paths."""
 
     app_name: str
     app_env: str

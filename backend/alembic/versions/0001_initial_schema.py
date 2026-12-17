@@ -27,7 +27,7 @@ def upgrade() -> None:
     sa.Column('slug', sa.String(length=120), nullable=False),
     sa.Column('platform', sa.Enum('youtube_shorts', 'tiktok', 'instagram_reels', 'other', name='channelplatform', native_enum=False, length=32), nullable=False),
     sa.Column('topic', sa.String(length=200), nullable=False),
-    sa.Column('language', sa.String(length=10), server_default='es', nullable=False),
+    sa.Column('language', sa.String(length=10), server_default='en', nullable=False),
     sa.Column('status', sa.Enum('active', 'paused', 'archived', name='channelstatus', native_enum=False, length=32), server_default='active', nullable=False),
     sa.Column('editorial_config', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
     sa.Column('notes', sa.Text(), nullable=True),

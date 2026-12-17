@@ -1,4 +1,4 @@
-"""Pruebas unitarias: storage, rights_service, auditoría y máquina de estados."""
+"""Unit tests: storage, rights_service, auditing and state machine."""
 
 import hashlib
 from datetime import timedelta
@@ -88,7 +88,7 @@ def test_rights_without_dates_but_verified_is_valid():
 
 def test_rights_absent():
     ok, reason = is_rights_valid(None)
-    assert not ok and "Sin permiso" in reason
+    assert not ok and "No rights" in reason
 
 
 @pytest.mark.parametrize(
@@ -109,14 +109,14 @@ def test_rights_expired_by_date_and_not_yet_valid():
     ok, reason = is_rights_valid(
         _rights(VerificationStatus.VERIFIED, valid_until=now - timedelta(seconds=1))
     )
-    assert not ok and "vencido" in reason
+    assert not ok and "expired" in reason
     ok, reason = is_rights_valid(
         _rights(VerificationStatus.VERIFIED, valid_from=now + timedelta(days=1))
     )
-    assert not ok and "vigente" in reason
+    assert not ok and "not yet in effect" in reason
 
 
-# --- auditoría ---------------------------------------------------------------------------
+# --- auditing ---------------------------------------------------------------------------
 def test_sanitize_metadata_redacts_sensitive_keys_recursively():
     clean = sanitize_metadata(
         {
@@ -140,7 +140,7 @@ def test_record_log_persists_sanitized_metadata(db_session):
     assert log.metadata_json == {"token": "[REDACTED]", "n": 1}
 
 
-# --- máquina de estados ------------------------------------------------------------------
+# --- state machine ------------------------------------------------------------------
 def test_state_machine_is_complete_and_explicit():
     assert set(ALLOWED_TRANSITIONS) == set(JobStatus)
     for current, targets in ALLOWED_TRANSITIONS.items():

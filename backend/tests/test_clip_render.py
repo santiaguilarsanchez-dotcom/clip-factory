@@ -1,4 +1,4 @@
-"""Clip Engine: SRT, render 9:16 (FFmpeg simulado), endpoints render/media y worker."""
+"""Clip Engine: SRT, 9:16 render (simulated FFmpeg), render/media endpoints and worker."""
 
 import asyncio
 import subprocess
@@ -28,13 +28,13 @@ from .test_api import API, make_channel, make_job, make_rights, make_source, uid
 
 SEGMENTS = [
     {"start": 0.0, "end": 1.0, "text": "intro"},
-    {"start": 1.0, "end": 3.0, "text": "hola mundo"},
-    {"start": 3.5, "end": 6.0, "text": "fin"},
+    {"start": 1.0, "end": 3.0, "text": "hello world"},
+    {"start": 3.5, "end": 6.0, "text": "end"},
 ]
 EXPECTED_SRT = (
     "1\n00:00:00,000 --> 00:00:00,500\nintro\n\n"
-    "2\n00:00:00,500 --> 00:00:02,500\nhola mundo\n\n"
-    "3\n00:00:03,000 --> 00:00:03,500\nfin\n"
+    "2\n00:00:00,500 --> 00:00:02,500\nhello world\n\n"
+    "3\n00:00:03,000 --> 00:00:03,500\nend\n"
 )
 
 
@@ -62,7 +62,7 @@ def test_srt_is_empty_without_overlapping_segments():
     assert generate_clip_srt([], 0, 5) == ""
     assert generate_clip_srt(None, 0, 5) == ""
     assert generate_clip_srt(SEGMENTS, 10, 20) == ""
-    # los extremos que solo se tocan no cuentan como solapamiento
+    # edges that merely touch do not count as overlap
     assert generate_clip_srt([{"start": 0, "end": 5, "text": "x"}], 5, 8) == ""
     assert generate_clip_srt([{"start": 8, "end": 9, "text": "x"}], 5, 8) == ""
 
@@ -71,7 +71,7 @@ def test_srt_skips_blank_and_malformed_segments():
     segments = [
         {"start": 0, "end": 2, "text": "   "},
         {"start": "x", "end": 2, "text": "mal"},
-        {"end": 2, "text": "sin start"},
+        {"end": 2, "text": "no start"},
         {"start": 1, "end": 2, "text": "  ok  "},
     ]
     assert generate_clip_srt(segments, 0, 3) == "1\n00:00:01,000 --> 00:00:02,000\nok\n"
@@ -90,7 +90,7 @@ def test_srt_timestamp_format(seconds, expected):
     assert format_srt_timestamp(seconds) == expected
 
 
-# --- argumentos de FFmpeg ------------------------------------------------------------------
+# --- FFmpeg arguments ------------------------------------------------------------------
 def args_for(**over):
     params = {
         "ffmpeg": "C:/bin/ffmpeg.exe",
@@ -109,7 +109,7 @@ def args_for(**over):
 def test_ffmpeg_args_with_audio_subtitles_and_nvenc():
     args = args_for()
     assert isinstance(args, list) and args[0] == "C:/bin/ffmpeg.exe"
-    assert args.index("-ss") < args.index("-i")  # búsqueda rápida antes de la entrada
+    assert args.index("-ss") < args.index("-i")  # fast seek before the input
     assert args[args.index("-ss") + 1] == "0.500" and args[args.index("-t") + 1] == "3.500"
     vf = args[args.index("-vf") + 1]
     assert vf.startswith("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920")
@@ -184,7 +184,7 @@ def media_file(cleanup):
 
 @pytest.fixture
 def ffmpeg_sim(monkeypatch, cleanup):
-    """Simula ffmpeg/ffprobe: registra las llamadas y escribe el MP4 temporal."""
+    """Simulate ffmpeg/ffprobe: record the calls and write the temporary MP4."""
     root = get_settings().storage_root
     state = SimpleNamespace(
         calls=[],
@@ -201,7 +201,7 @@ def ffmpeg_sim(monkeypatch, cleanup):
         state.calls.append((list(args), kwargs))
         encoder = args[args.index("-c:v") + 1]
         if encoder in state.fail_encoders:
-            return subprocess.CompletedProcess(args, 1, "", f"Error: {encoder} no disponible")
+            return subprocess.CompletedProcess(args, 1, "", f"Error: {encoder} unavailable")
         output = Path(kwargs["cwd"]) / args[-1]
         output.write_bytes(b"MP4FAKE")
         cleanup.append(output)
@@ -240,7 +240,7 @@ def test_render_uses_relative_paths_cwd_and_no_shell(ffmpeg_sim, media_file, cle
     assert kwargs["shell"] is False and Path(kwargs["cwd"]) == ffmpeg_sim.root
     assert isinstance(args, list) and args[args.index("-i") + 1] == params["source_file_path"]
     vf = args[args.index("-vf") + 1]
-    assert f"subtitles='completed/{cid}.srt'" in vf  # relativa y con barras: sin C: ni \\
+    assert f"subtitles='completed/{cid}.srt'" in vf  # relative and with slashes: no C: or \\
     assert "C:" not in vf and chr(92) not in vf
     assert args[-1] == f"processing/{jid}.mp4" and "-an" not in args
 
@@ -252,7 +252,7 @@ def test_render_uses_relative_paths_cwd_and_no_shell(ffmpeg_sim, media_file, cle
     srt = ffmpeg_sim.root / result["subtitle_rel_path"]
     cleanup.extend([final, srt])
     assert final.is_file() and srt.read_text(encoding="utf-8") == EXPECTED_SRT
-    assert not (ffmpeg_sim.root / f"processing/{jid}.mp4").exists()  # movido, no copiado
+    assert not (ffmpeg_sim.root / f"processing/{jid}.mp4").exists()  # moved, not copied
 
 
 def test_render_auto_falls_back_from_nvenc_to_libx264(ffmpeg_sim, media_file, cleanup):
@@ -281,7 +281,7 @@ def test_render_auto_uses_nvenc_first_and_explicit_encoders_do_not_fall_back(
     ffmpeg_sim.fail_encoders = {"h264_nvenc"}
     with pytest.raises(media_service.MediaProcessingError):
         render(media_file, encoder="h264_nvenc")
-    assert len(ffmpeg_sim.calls) == 1  # sin fallback si el codificador es explícito
+    assert len(ffmpeg_sim.calls) == 1  # no fallback when the encoder is explicit
 
     ffmpeg_sim.calls.clear()
     _, third = render(media_file, encoder="libx264")
@@ -296,7 +296,7 @@ def test_render_failure_cleans_temp_and_subtitles(ffmpeg_sim, media_file):
     clip_id, job_id = str(uuid.uuid4()), str(uuid.uuid4())
     with pytest.raises(media_service.MediaProcessingError) as error:
         render_clip_video(clip_id, job_id, media_file(), 0.5, 4.0, EXPECTED_SRT, "auto")
-    assert "no pudo renderizar" in error.value.message and "libx264" in error.value.message
+    assert "could not render" in error.value.message and "libx264" in error.value.message
     assert len(ffmpeg_sim.calls) == 2
     root = ffmpeg_sim.root
     assert not (root / f"processing/{job_id}.mp4").exists()
@@ -317,9 +317,9 @@ def test_render_without_subtitles_or_audio(ffmpeg_sim, media_file, cleanup):
 
 def test_render_validates_range_and_streams(ffmpeg_sim, media_file):
     with pytest.raises(media_service.MediaProcessingError):
-        render(media_file, start_sec=6.0, end_sec=8.0)  # inicio fuera de la duración
+        render(media_file, start_sec=6.0, end_sec=8.0)  # start outside the duration
     with pytest.raises(media_service.MediaProcessingError):
-        render(media_file, start_sec=1.0, end_sec=9.0)  # fin fuera de la duración
+        render(media_file, start_sec=1.0, end_sec=9.0)  # end outside the duration
     with pytest.raises(media_service.MediaProcessingError):
         render(media_file, start_sec=3.0, end_sec=3.0)
     ffmpeg_sim.source_info = {"duration_seconds": 5.0, "has_audio": True, "has_video": False}
@@ -350,12 +350,12 @@ def test_render_rejects_sources_outside_storage_and_missing_ffmpeg(
 
 
 # --- endpoint POST /clips/{id}/render + worker ------------------------------------------------
-TRANSCRIPT_BODY = {"model_name": "demo", "full_text": "intro hola mundo fin", "segments": SEGMENTS}
+TRANSCRIPT_BODY = {"model_name": "demo", "full_text": "intro hello world end", "segments": SEGMENTS}
 
 
 @pytest.fixture
 def fake_render(monkeypatch, cleanup):
-    """Sustituye el render real: registra argumentos y deja un MP4 en storage/completed."""
+    """Replace the real render: record arguments and leave an MP4 in storage/completed."""
     state = SimpleNamespace(calls=[], error=None)
 
     def fake(clip_id, job_id, source_file_path, start_sec, end_sec, srt_text=None, encoder=None):
@@ -441,7 +441,7 @@ def test_render_endpoint_ends_in_review_with_subtitles_never_approved(
     assert queued["input_payload"] == {"clip_id": setup.clip["id"]}
 
     clip = get_clip(client, setup.clip["id"])
-    assert clip["status"] == "review"  # revisión humana obligatoria
+    assert clip["status"] == "review"  # mandatory human review
     assert clip["job_id"] == queued["id"]
     assert clip["output_path"] == f"completed/{clip['id']}.mp4"
     assert clip["subtitle_path"] == f"completed/{clip['id']}.srt"
@@ -500,7 +500,7 @@ def test_render_blocked_by_invalid_rights_creates_nothing(
 ):
     setup = clip_setup(client, media_file, **rights_over)
     response = render_request(client, setup.clip["id"])
-    assert response.status_code == 409 and "derechos" in response.json()["detail"]
+    assert response.status_code == 409 and "rights" in response.json()["detail"]
     assert get_clip(client, setup.clip["id"])["status"] == "candidate"
     assert client.get(f"{API}/jobs", params={"source_id": setup.source["id"]}).json() == []
     assert [w["event"] for w in warning_logs(client, setup.clip["id"])] == ["clip.rights_blocked"]
@@ -509,7 +509,7 @@ def test_render_blocked_by_invalid_rights_creates_nothing(
 
 def test_render_blocked_without_rights_or_for_disallowed_platform(client, media_file, fake_render):
     channel = make_channel(client, platform="tiktok")
-    source = make_source(client, source_type="local_file", file_path=media_file())  # sin Rights
+    source = make_source(client, source_type="local_file", file_path=media_file())  # without Rights
     clip = client.post(
         f"{API}/clips",
         json={
@@ -547,7 +547,7 @@ def test_render_requires_an_existing_source_file(client, media_file, fake_render
         json={"source_id": missing["id"], "title": "t", "start_sec": 0, "end_sec": 2},
     ).json()
     response = render_request(client, clip_b["id"])
-    assert response.status_code == 422 and "no existe" in response.json()["detail"]
+    assert response.status_code == 422 and "does not exist" in response.json()["detail"]
     assert get_clip(client, clip_b["id"])["status"] == "candidate"
     assert client.get(f"{API}/jobs", params={"source_id": missing["id"]}).json() == []
     assert render_request(client, str(uuid.uuid4())).status_code == 404
@@ -575,23 +575,23 @@ def test_render_rejects_clips_already_rendering_or_approved(client, media_file, 
 
 
 def test_render_failure_marks_job_and_clip_as_error(client, media_file, fake_render):
-    fake_render.error = media_service.MediaProcessingError("ffmpeg no pudo renderizar el clip")
+    fake_render.error = media_service.MediaProcessingError("ffmpeg could not render the clip")
     setup = clip_setup(client, media_file)
     job_id = render_request(client, setup.clip["id"]).json()["id"]
     job, clip = get_job(client, job_id), get_clip(client, setup.clip["id"])
-    assert job["status"] == "error" and job["error_message"] == "ffmpeg no pudo renderizar el clip"
+    assert job["status"] == "error" and job["error_message"] == "ffmpeg could not render the clip"
     assert clip["status"] == "error" and clip["output_path"] is None
     error_logs = client.get(f"{API}/logs", params={"level": "error", "limit": 200}).json()
     events = {log["event"] for log in error_logs if log["entity_id"] in (job_id, clip["id"])}
     assert {"job.run_failed", "clip.render_failed"} <= events
 
-    fake_render.error = None  # un clip en error se puede reintentar
+    fake_render.error = None  # a clip in error can be retried
     assert render_request(client, setup.clip["id"]).status_code == 202
     assert get_clip(client, setup.clip["id"])["status"] == "review"
 
 
 def test_unexpected_render_errors_do_not_leak_details(client, media_file, fake_render):
-    fake_render.error = RuntimeError("falló en " + "C:" + "/secreto/ruta.mp4")
+    fake_render.error = RuntimeError("failed in " + "C:" + "/secreto/ruta.mp4")
     setup = clip_setup(client, media_file)
     job = get_job(client, render_request(client, setup.clip["id"]).json()["id"])
     assert job["status"] == "error" and "RuntimeError" in job["error_message"]
@@ -611,7 +611,7 @@ def test_worker_rechecks_rights_when_the_job_runs(client, db_session, media_file
     ctx = {"session_factory": lambda: nullcontext(db_session)}
     asyncio.run(run_clip_render_job(ctx, job_id))
     job, clip = get_job(client, job_id), get_clip(client, setup.clip["id"])
-    assert job["status"] == "error" and "derechos" in job["error_message"]
+    assert job["status"] == "error" and "rights" in job["error_message"]
     assert clip["status"] == "error" and fake_render.calls == []
     assert "clip.rights_blocked" in {w["event"] for w in warning_logs(client, setup.clip["id"])}
 
@@ -630,7 +630,7 @@ def test_worker_handler_skips_missing_or_not_editing_jobs_and_bad_payload(
     from app.models import JobStatus
     from app.services import job_service
 
-    bad = make_job(client, job_type="clip_render", input_payload={"clip_id": "no-es-uuid"})
+    bad = make_job(client, job_type="clip_render", input_payload={"clip_id": "not-a-uuid"})
     job_service.transition_job(db_session, uuid.UUID(bad["id"]), JobStatus.ANALYZING)
     job_service.transition_job(db_session, uuid.UUID(bad["id"]), JobStatus.CANDIDATE)
     job_service.transition_job(db_session, uuid.UUID(bad["id"]), JobStatus.EDITING)
@@ -670,7 +670,7 @@ def test_media_serves_the_rendered_mp4_inline(client, media_file, fake_render):
     assert response.headers["content-disposition"].startswith("inline")
     assert response.content == b"FAKE-MP4-BYTES-0123456789"
     ranged = client.get(f"{API}/clips/{clip['id']}/media", headers={"Range": "bytes=0-3"})
-    assert ranged.status_code == 206 and ranged.content == b"FAKE"  # permite buscar en <video>
+    assert ranged.status_code == 206 and ranged.content == b"FAKE"  # allows seeking in <video>
 
 
 def test_media_404_without_render_or_when_file_is_gone(client, media_file, fake_render):
@@ -696,7 +696,7 @@ def test_media_blocks_path_traversal(client, db_session, media_file, evil):
     setup = clip_setup(client, media_file)
     clip = db_session.get(Clip, uuid.UUID(setup.clip["id"]))
     clip.output_path = (
-        evil  # la API rechaza estas rutas al escribirlas; aquí simulamos datos manipulados
+        evil  # the API rejects these paths on write; here we simulate tampered data
     )
     db_session.flush()
     response = client.get(f"{API}/clips/{setup.clip['id']}/media")
@@ -709,7 +709,7 @@ def test_patch_still_rejects_traversal_in_output_path(client, media_file):
     assert response.status_code == 422
 
 
-# --- configuración ---------------------------------------------------------------------
+# --- configuration ---------------------------------------------------------------------
 def test_video_encoder_setting_is_validated_and_exposed(client):
     assert get_settings().ffmpeg_video_encoder in {"auto", "h264_nvenc", "libx264"}
     with pytest.raises(ValidationError):

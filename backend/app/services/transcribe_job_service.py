@@ -1,4 +1,4 @@
-"""Solicitud de transcripción de una fuente: validaciones síncronas y encolado."""
+"""Source transcription request: synchronous validations and enqueueing."""
 
 import uuid
 from typing import TYPE_CHECKING
@@ -50,29 +50,29 @@ def request_transcription(
 ) -> ProcessingJob:
     source = source_service.get_source(db, source_id)
 
-    # 1) El archivo debe existir físicamente dentro de STORAGE_ROOT.
+    # 1) The file must physically exist inside STORAGE_ROOT.
     if not source.file_path:
         raise BusinessValidationError(
-            "La fuente no tiene file_path: no hay archivo que transcribir"
+            "The source has no file_path: there is no file to transcribe"
         )
     resolved = storage.resolve_in_storage(source.file_path)
     if not resolved.is_file():
-        raise BusinessValidationError("El archivo de la fuente no existe en disco")
+        raise BusinessValidationError("The source file does not exist on disk")
 
     channel = None
     if request.channel_id is not None:
         channel = db.get(Channel, request.channel_id)
         if channel is None:
-            raise NotFoundError("Canal no encontrado")
+            raise NotFoundError("Channel not found")
 
-    # 2) Guardián duro de derechos (y de plataforma si hay canal): 409 inmediato.
+    # 2) Hard rights guard (and platform guard if there is a channel): immediate 409.
     authorized, reason = source_service.source_authorization(source)
     if not authorized:
         _blocked(
             db,
             source.id,
             "transcribe.rights_blocked",
-            f"Transcripción bloqueada por control de derechos: {reason}",
+            f"Transcription blocked by rights control: {reason}",
         )
     if channel is not None:
         allowed, reason = check_platform_allowed(source.rights, channel.platform)
@@ -81,10 +81,10 @@ def request_transcription(
                 db,
                 source.id,
                 "transcribe.platform_blocked",
-                f"Transcripción bloqueada por control de derechos: {reason}",
+                f"Transcription blocked by rights control: {reason}",
             )
 
-    # 3) Trabajo ya en `analyzing` (el guardián acaba de aprobarse) y encolado.
+    # 3) Job already in `analyzing` (the guard just passed) and enqueueing.
     job = ProcessingJob(
         job_type=JobType.TRANSCRIBE,
         status=JobStatus.ANALYZING,
@@ -103,7 +103,7 @@ def request_transcription(
         LogLevel.INFO,
         "job.created",
         COMPONENT,
-        "Trabajo de transcripción creado",
+        "Transcription job created",
         "processing_job",
         job.id,
         {"job_type": "transcribe", "source_id": str(source.id)},
@@ -113,7 +113,7 @@ def request_transcription(
         LogLevel.INFO,
         "job.transcribe_queued",
         COMPONENT,
-        "Transcripción encolada",
+        "Transcription enqueued",
         "processing_job",
         job.id,
     )

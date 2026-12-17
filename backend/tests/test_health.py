@@ -1,4 +1,4 @@
-"""Pruebas de salud: requieren PostgreSQL y Redis locales levantados."""
+"""Health tests: they require local PostgreSQL and Redis running."""
 
 import pytest
 from fastapi.testclient import TestClient

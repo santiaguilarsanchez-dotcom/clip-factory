@@ -1,4 +1,4 @@
-"""Servidor MCP local: herramientas registradas, límites de seguridad, auditoría y stdio."""
+"""Local MCP server: registered tools, security limits, auditing and stdio."""
 
 import asyncio
 import json
@@ -58,7 +58,7 @@ FORBIDDEN_WORDS = (
     "download",
 )
 SEGMENTS = [
-    {"start": 0.0, "end": 2.0, "text": "primera frase"},
+    {"start": 0.0, "end": 2.0, "text": "first sentence"},
     {"start": 2.0, "end": 5.0, "text": "segunda frase"},
 ]
 
@@ -73,7 +73,7 @@ class RecordingDispatcher(JobDispatcher):
 
 @pytest.fixture
 def mcp_env(client, db_session, monkeypatch):
-    """Las herramientas usan la sesión transaccional de prueba y un dispatcher que solo registra."""
+    """The tools use the transactional test session and a dispatcher that only records."""
     dispatcher = RecordingDispatcher()
     monkeypatch.setattr(mcp_server, "session_factory", lambda: nullcontext(db_session))
     monkeypatch.setattr(mcp_server, "_dispatcher", lambda: dispatcher)
@@ -112,7 +112,7 @@ def setup_clip(client, media_file, *, platform="tiktok", allowed=("tiktok",), **
             "source_id": source["id"],
             "model_name": "demo",
             "language": "es",
-            "full_text": "primera frase segunda frase",
+            "full_text": "first sentence second sentence",
             "segments": SEGMENTS,
             "duration_seconds": 5.0,
         },
@@ -133,7 +133,7 @@ def setup_clip(client, media_file, *, platform="tiktok", allowed=("tiktok",), **
     )
 
 
-# --- herramientas registradas y límites duros de seguridad -------------------------------------
+# --- registered tools and hard security limits -------------------------------------
 def test_registered_tools_are_exactly_the_approved_list():
     tools = asyncio.run(mcp_server.mcp.list_tools())
     names = [tool.name for tool in tools]
@@ -146,7 +146,7 @@ def test_no_tool_can_approve_publish_delete_or_manage_rights_or_files():
     for name in names:
         for word in FORBIDDEN_WORDS:
             assert word not in name.lower(), (name, word)
-    # y ninguna herramienta acepta un estado de destino ni datos de Rights
+    # and no tool accepts a target status or Rights data
     for tool in asyncio.run(mcp_server.mcp.list_tools()):
         properties = set((tool.input_schema or {}).get("properties", {}))
         assert "status" not in properties or tool.name.startswith("list_"), tool.name
@@ -184,7 +184,7 @@ def test_every_tool_has_a_description():
         assert tool.description and len(tool.description) > 20, tool.name
 
 
-# --- herramientas de lectura -------------------------------------------------------------------
+# --- read tools -------------------------------------------------------------------
 def test_read_tools_return_data_without_secrets_or_system_paths(mcp_env, media_file):
     client = mcp_env.client
     setup = setup_clip(client, media_file)
@@ -207,7 +207,7 @@ def test_read_tools_return_data_without_secrets_or_system_paths(mcp_env, media_f
     assert str(settings.storage_root).lower().replace(chr(92), "/") not in dumped
     assert "password" not in dumped and "c:" + chr(92) not in dumped
 
-    # el archivo de la fuente solo aparece como ruta relativa
+    # the source file only appears as a relative path
     mine = next(s for s in outputs["sources"] if s["id"] == setup.source["id"])
     assert mine["file_path"].startswith("incoming/")
     assert mine["effective_authorization"]["authorized"] is True
@@ -254,9 +254,9 @@ def test_list_filters_and_transcript_tools(mcp_env, media_file):
     summaries = mcp_server.list_transcripts(source_id=setup.source["id"])
     assert [t["id"] for t in summaries] == [setup.transcript["id"]]
     assert summaries[0]["segments_count"] == 2 and "full_text" not in summaries[0]
-    assert summaries[0]["text_preview"] == "primera frase segunda frase"
+    assert summaries[0]["text_preview"] == "first sentence second sentence"
     full = mcp_server.get_transcript(setup.transcript["id"])
-    assert full["full_text"] == "primera frase segunda frase" and full["segments"] == SEGMENTS
+    assert full["full_text"] == "first sentence second sentence" and full["segments"] == SEGMENTS
 
     clips = mcp_server.list_clips(
         status="candidate", source_id=setup.source["id"], channel_id=setup.channel["id"]
@@ -273,22 +273,22 @@ def test_list_recent_logs_limit_and_level(mcp_env):
     for _ in range(3):
         make_channel(mcp_env.client)
     assert len(mcp_server.list_recent_logs(limit=2)) == 2
-    assert len(mcp_server.list_recent_logs(limit=0)) == 1  # mínimo 1
-    assert len(mcp_server.list_recent_logs(limit=10_000)) <= 100  # máximo 100
+    assert len(mcp_server.list_recent_logs(limit=0)) == 1  # minimum 1
+    assert len(mcp_server.list_recent_logs(limit=10_000)) <= 100  # maximum 100
     assert all(entry["level"] == "info" for entry in mcp_server.list_recent_logs(level="info"))
     assert mcp_server.list_recent_logs(limit=5, level="error") is not None
 
 
 def test_read_tools_reject_bad_arguments_with_clear_errors(mcp_env):
-    with pytest.raises(ToolError, match="status no válido"):
+    with pytest.raises(ToolError, match="Invalid status"):
         mcp_server.list_channels(status="borrado")
-    with pytest.raises(ToolError, match="platform no válido"):
+    with pytest.raises(ToolError, match="Invalid platform"):
         mcp_server.list_channels(platform="myspace")
     with pytest.raises(ToolError, match="UUID"):
-        mcp_server.get_transcript("no-es-uuid")
-    with pytest.raises(ToolError, match="no encontrada"):
+        mcp_server.get_transcript("not-a-uuid")
+    with pytest.raises(ToolError, match="not found"):
         mcp_server.get_transcript(str(uuid.uuid4()))
-    with pytest.raises(ToolError, match="level no válido"):
+    with pytest.raises(ToolError, match="Invalid level"):
         mcp_server.list_recent_logs(level="ruidoso")
     with pytest.raises(ToolError, match="UUID"):
         mcp_server.list_clips(source_id="x")
@@ -305,9 +305,9 @@ def test_propose_clip_candidate_creates_candidate_and_audits_as_mcp(mcp_env, med
         channel_id=setup.channel["id"],
         transcript_id=setup.transcript["id"],
         editorial_score=88.5,
-        editorial_reason="Buen gancho al inicio",
+        editorial_reason="Strong hook at the start",
     )
-    assert result["status"] == "candidate"  # siempre candidato
+    assert result["status"] == "candidate"  # always a candidate
     assert result["title"] == "Momento clave" and result["editorial_score"] == 88.5
     assert result["channel_id"] == setup.channel["id"]
     assert result["transcript_id"] == setup.transcript["id"]
@@ -324,7 +324,7 @@ def test_propose_clip_candidate_creates_candidate_and_audits_as_mcp(mcp_env, med
 
 def test_propose_clip_candidate_works_without_optional_fields(mcp_env, media_file):
     source = make_source(mcp_env.client, source_type="local_file", file_path=media_file())
-    result = mcp_server.propose_clip_candidate(source["id"], "Sin extras", 1, 6)
+    result = mcp_server.propose_clip_candidate(source["id"], "No extras", 1, 6)
     assert result["status"] == "candidate" and result["channel_id"] is None
 
 
@@ -346,18 +346,18 @@ def test_propose_clip_candidate_validates_input(mcp_env, media_file):
             "editorial_score",
         ),
         (dict(source_id="no-uuid", title="t", start_sec=0, end_sec=3), "UUID"),
-        (dict(source_id=str(uuid.uuid4()), title="t", start_sec=0, end_sec=3), "no encontrada"),
+        (dict(source_id=str(uuid.uuid4()), title="t", start_sec=0, end_sec=3), "not found"),
         (
             dict(source_id=sid, title="t", start_sec=0, end_sec=3, channel_id=str(uuid.uuid4())),
-            "Canal",
+            "Channel",
         ),
         (
             dict(source_id=sid, title="t", start_sec=0, end_sec=3, transcript_id=str(uuid.uuid4())),
-            "Transcripción",
+            "Transcript",
         ),
         (
             dict(source_id=sid, title="t", start_sec=0, end_sec=3, transcript_id=foreign["id"]),
-            "otra fuente",
+            "another source",
         ),
         (
             dict(
@@ -367,13 +367,13 @@ def test_propose_clip_candidate_validates_input(mcp_env, media_file):
                 end_sec=9,
                 transcript_id=setup.transcript["id"],
             ),
-            "duración de la transcripción",
+            "transcript duration",
         ),
     ]
     for kwargs, expected in bad_calls:
         with pytest.raises(ToolError, match=expected):
             mcp_server.propose_clip_candidate(**kwargs)
-    # solo existe el clip del setup: ninguna llamada inválida creó nada
+    # only the setup clip exists: no invalid call created anything
     assert len(mcp_server.list_clips(source_id=sid)) == 1
 
 
@@ -408,7 +408,7 @@ def test_enqueue_transcription_blocked_by_invalid_rights(mcp_env, media_file, ri
     source = make_source(
         mcp_env.client, rights["id"], source_type="local_file", file_path=media_file()
     )
-    with pytest.raises(ToolError, match="derechos"):
+    with pytest.raises(ToolError, match="rights"):
         mcp_server.enqueue_transcription(source["id"])
     assert mcp_env.dispatcher.calls == []
     assert mcp_env.client.get(f"{API}/jobs", params={"source_id": source["id"]}).json() == []
@@ -421,7 +421,7 @@ def test_enqueue_transcription_blocked_without_rights_or_for_disallowed_platform
     mcp_env, media_file
 ):
     bare = make_source(mcp_env.client, source_type="local_file", file_path=media_file())
-    with pytest.raises(ToolError, match="Sin permiso"):
+    with pytest.raises(ToolError, match="No rights"):
         mcp_server.enqueue_transcription(bare["id"])
 
     channel = make_channel(mcp_env.client, platform="tiktok")
@@ -447,9 +447,9 @@ def test_enqueue_transcription_input_errors_are_audited_as_failures(mcp_env):
         source_type="local_file",
         file_path=f"incoming/falta_{uid()}.mp4",
     )
-    with pytest.raises(ToolError, match="no existe"):
+    with pytest.raises(ToolError, match="does not exist"):
         mcp_server.enqueue_transcription(missing["id"])
-    with pytest.raises(ToolError, match="no encontrada"):
+    with pytest.raises(ToolError, match="not found"):
         mcp_server.enqueue_transcription(str(uuid.uuid4()))
     with pytest.raises(ToolError, match="UUID"):
         mcp_server.enqueue_transcription("x")
@@ -471,15 +471,15 @@ def test_enqueue_clip_render_success_keeps_clip_out_of_approved(mcp_env, media_f
     assert [log["event"] for log in mcp_logs(mcp_env.client, entity_id=job["id"])] == [
         "mcp.clip_render_enqueued"
     ]
-    # un clip en 'rendering' no se vuelve a encolar
-    with pytest.raises(ToolError, match="renderizando"):
+    # a clip in 'rendering' is not enqueued again
+    with pytest.raises(ToolError, match="being rendered"):
         mcp_server.enqueue_clip_render(setup.clip["id"])
     assert len(mcp_env.dispatcher.calls) == 1
 
 
 def test_enqueue_clip_render_blocked_by_rights_and_platform(mcp_env, media_file):
     expired = setup_clip(mcp_env.client, media_file, verification_status="expired")
-    with pytest.raises(ToolError, match="derechos"):
+    with pytest.raises(ToolError, match="rights"):
         mcp_server.enqueue_clip_render(expired.clip["id"])
     assert [
         w["event"] for w in mcp_logs(mcp_env.client, entity_id=expired.clip["id"], level="warning")
@@ -499,7 +499,7 @@ def test_enqueue_clip_render_blocked_by_rights_and_platform(mcp_env, media_file)
 
 
 def test_enqueue_clip_render_input_errors(mcp_env):
-    with pytest.raises(ToolError, match="no encontrado"):
+    with pytest.raises(ToolError, match="not found"):
         mcp_server.enqueue_clip_render(str(uuid.uuid4()))
     with pytest.raises(ToolError, match="UUID"):
         mcp_server.enqueue_clip_render("x")
@@ -512,7 +512,7 @@ def test_enqueue_clip_render_input_errors(mcp_env):
     assert mcp_env.dispatcher.calls == []
 
 
-# --- dispatcher ARQ obligatorio y Redis caído --------------------------------------------------
+# --- mandatory ARQ dispatcher and Redis down --------------------------------------------------
 def test_mcp_requires_the_arq_dispatcher(client, db_session, monkeypatch, media_file):
     monkeypatch.setattr(mcp_server, "session_factory", lambda: nullcontext(db_session))
     monkeypatch.setattr(mcp_server, "get_job_dispatcher", lambda: BackgroundTaskJobDispatcher())
@@ -546,9 +546,9 @@ def test_redis_down_returns_clear_error_and_audits(client, db_session, monkeypat
     }
 
 
-# --- stdio: stdout solo para el protocolo ------------------------------------------------------
+# --- stdio: stdout only for the protocol ------------------------------------------------------
 def test_stdio_server_writes_nothing_to_stdout_and_logs_to_stderr():
-    # stdin cerrado: el servidor arranca, ve EOF y termina sin haber enviado nada por stdout
+    # stdin closed: the server starts, sees EOF and exits without sending anything on stdout
     result = subprocess.run(
         [sys.executable, "-m", "app.mcp_server"],
         input=b"",
@@ -576,6 +576,6 @@ def test_stdio_handshake_lists_the_exact_tools_and_calls_a_read_tool():
     tools, result, denied = asyncio.run(asyncio.wait_for(session(), timeout=90))
     assert {t.name for t in tools.tools} == EXPECTED_TOOLS
     assert not result.is_error
-    assert denied.is_error and "status no válido" in json.dumps(
+    assert denied.is_error and "Invalid status" in json.dumps(
         denied.model_dump(), default=str, ensure_ascii=False
     )
