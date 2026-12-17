@@ -1,248 +1,254 @@
-# Arquitectura – CLIP FACTORY `v0.2.0` (Fase 2 – Local Media Pipeline y MCP)
+# Architecture: CLIP FACTORY `v0.2.0` (Local Media Pipeline and MCP)
 
-Este documento describe lo que **realmente está construido**: la base `v0.1.0` (Fase 1) y la Fase 2 completa (2.1: transcripciones y clips; 2.2: worker ARQ sobre Redis; 2.3: transcripción local con faster-whisper; 2.4: Clip Engine con FFmpeg/NVENC y vista `/clips`; 2.5: servidor MCP local), sus decisiones, sus límites conocidos y la hoja de ruta de la Fase 3.
+This document describes what is **actually built**: the `v0.1.0` base (data, rights, API and dashboard) and the full second phase (transcripts and clips; ARQ worker on Redis; local transcription with faster-whisper; Clip Engine with FFmpeg/NVENC and the `/clips` view; local MCP server), its decisions, its known limits and the roadmap.
 
-## 1. Visión general
-
-```
-Navegador ──► Dashboard (React/Vite, 127.0.0.1:5173)
-                  │  fetch /api/v1  (CORS: solo orígenes de CORS_ORIGINS)
-                  ▼
-              API FastAPI (127.0.0.1:8000)
-                  │
-   routers finos  │  app/api/v1/*        → traducen HTTP ⇄ llamadas a servicios
-                  ▼
-   lógica de negocio  app/services/*     → reglas, validaciones y auditoría
-                  │
-        ┌─────────┼───────────────┬─────────────────┐
-        ▼         ▼               ▼                 ▼
-   PostgreSQL 16  Redis 7    STORAGE_ROOT     JobDispatcher
-   (Docker,       (Docker,   incoming/        ├─ arq: encola en Redis ─► Worker ARQ
-   127.0.0.1)     health +   processing/      │   (app/worker.py, proceso aparte)
-                  cola ARQ)  completed/       └─ background: BackgroundTasks
-                             archive/             (pruebas rápidas y deterministas)
-```
-
-Backend, worker, servidor MCP y dashboard corren **nativos en Windows 11**; solo PostgreSQL y Redis corren en Docker Compose, ligados a `127.0.0.1`.
-
-### Pipeline de la Fase 2
+## 1. Overview
 
 ```
-Claude Desktop ──stdio──► Servidor MCP (app/mcp_server.py)  ─┐   (11 herramientas; sin puertos)
-Dashboard ──HTTP /api/v1─► API FastAPI                       ├─► app/services/*  (derechos, validación, auditoría)
-                                                             ┘          │
-                                                                        ▼ encola job_id en Redis (ARQ)
-Fuente ─► Worker ARQ ─► run_transcribe_job:  ffmpeg (WAV 16 kHz mono) ─► faster-whisper (CUDA/CPU) ─► Transcript
+Browser ──► Dashboard (React/Vite, 127.0.0.1:5173)
+                │  fetch /api/v1  (CORS: only origins in CORS_ORIGINS)
+                ▼
+            FastAPI API (127.0.0.1:8000)
+                │
+ thin routers   │  app/api/v1/*        → translate HTTP <-> service calls
+                ▼
+ business logic    app/services/*      → rules, validation and auditing
+                │
+      ┌─────────┼───────────────┬─────────────────┐
+      ▼         ▼               ▼                 ▼
+ PostgreSQL 16  Redis 7    STORAGE_ROOT     JobDispatcher
+ (Docker,       (Docker,   incoming/        ├─ arq: enqueues in Redis ─► ARQ worker
+ 127.0.0.1)     health +   processing/      │   (app/worker.py, separate process)
+                ARQ queue) completed/       └─ background: BackgroundTasks
+                           archive/             (quick, deterministic tests)
+```
+
+The backend, worker, MCP server and dashboard run **natively** on the host (Windows, macOS or Linux); only PostgreSQL and Redis run in Docker Compose, bound to `127.0.0.1`.
+
+### Media pipeline
+
+```
+AI client ──stdio──► MCP server (app/mcp_server.py)       ─┐   (11 tools; no ports)
+Dashboard ──HTTP /api/v1─► FastAPI API                     ├─► app/services/*  (rights, validation, audit)
+                                                           ┘          │
+                                                                      ▼ enqueues job_id in Redis (ARQ)
+Source ─► ARQ worker ─► run_transcribe_job:  ffmpeg (16 kHz mono WAV) ─► faster-whisper (CUDA/CPU) ─► Transcript
                     └─► run_clip_render_job: srt + ffmpeg h264_nvenc 1080x1920 + loudnorm 48 kHz ─► completed/{clip}.mp4
-                                                                        │
-                                  Clip y trabajo en `review` ─► revisión HUMANA en /clips (aprobar / rechazar)
+                                                                      │
+                                Clip and job in `review` ─► HUMAN review in /clips (approve / reject)
 ```
 
-Las dos puertas de entrada (API y MCP) comparten los mismos servicios, por lo que las reglas de derechos y plataforma no dependen del cliente.
+Both entry points (API and MCP) share the same services, so the rights and platform rules do not depend on the client.
 
 ## 2. Stack
 
-| Capa | Tecnología |
+| Layer | Technology |
 | --- | --- |
 | API | Python 3.12, FastAPI, Pydantic v2, pydantic-settings |
-| Datos | SQLAlchemy 2.0, psycopg 3, Alembic, PostgreSQL 16 |
-| Cola de trabajos | ARQ 0.28 sobre Redis 7 (también usado por el health check). ARQ exige `redis-py` 5.x |
-| Medios e IA local | FFmpeg/ffprobe (ejecutados con `shell=False`), faster-whisper (CTranslate2) con CUDA mediante las ruedas `nvidia-cublas-cu12`/`nvidia-cudnn-cu12` (sin CUDA Toolkit), NVENC (`h264_nvenc`) con respaldo a `libx264` |
-| Integración con Claude | SDK oficial `mcp` 2.x (`MCPServer`, transporte `stdio`) |
+| Data | SQLAlchemy 2.0, psycopg 3, Alembic, PostgreSQL 16 |
+| Job queue | ARQ 0.28 on Redis 7 (also used by the health check). ARQ requires `redis-py` 5.x |
+| Media and local AI | FFmpeg/ffprobe (run with `shell=False`), faster-whisper (CTranslate2) with CUDA through the `nvidia-cublas-cu12`/`nvidia-cudnn-cu12` wheels (no CUDA Toolkit), NVENC (`h264_nvenc`) with a `libx264` fallback |
+| AI integration | Official `mcp` 2.x SDK (`MCPServer`, `stdio` transport) |
 | Dashboard | React 19, TypeScript, Vite, Tailwind CSS 4, react-router-dom, lucide-react |
-| Calidad | pytest, httpx, ruff, `tsc --noEmit` |
-| Infraestructura | Docker Compose (solo PostgreSQL y Redis) |
+| Quality | pytest, httpx, ruff, `tsc --noEmit`, GitHub Actions CI |
+| Infrastructure | Docker Compose (PostgreSQL and Redis only) |
 
-## 3. Decisiones de arquitectura (ADR)
+## 3. Architecture decisions (ADR)
 
-### ADR-001: Entorno de ejecución
+### ADR-001: Runtime environment
 
-- **Decisión:** Backend (Python 3.12 + FastAPI) y frontend (React + TS + Vite) nativos en Windows 11. Docker Compose solo para PostgreSQL 16 y Redis 7 en `127.0.0.1`.
-- **Consecuencias:** depuración simple, acceso directo al sistema de archivos local y —en la Fase 2— acceso nativo a la GPU y a herramientas de video sin atravesar contenedores. La infraestructura de datos queda aislada y reproducible.
+- **Decision:** the backend (Python 3.12 + FastAPI) and the frontend (React + TS + Vite) run natively on the host. Docker Compose is used only for PostgreSQL 16 and Redis 7 on `127.0.0.1`.
+- **Consequences:** simple debugging, direct access to the local file system and, for the media pipeline, native access to the GPU and video tools without going through containers. The data infrastructure stays isolated and reproducible.
 
-### ADR-002: Despacho de trabajos desacoplado
+### ADR-002: Decoupled job dispatch
 
-- **Decisión:** `JobDispatcher` es una interfaz abstracta (`services/job_dispatcher.py`) con dos implementaciones seleccionables por `JOB_DISPATCHER_MODE`:
-  - `arq` (por defecto, **Fase 2**): `ArqJobDispatcher` encola en Redis y un **worker ARQ dedicado** (`app/worker.py`) ejecuta el trabajo en otro proceso.
-  - `background` (Fase 1): `BackgroundTaskJobDispatcher` sobre `BackgroundTasks` de FastAPI; se conserva para pruebas rápidas y deterministas y para correr sin worker.
-- **Aplicación real:**
-  - La dependencia `get_job_dispatcher` devuelve la implementación según el modo; las pruebas la sustituyen sin tocar la lógica.
-  - `POST /jobs/{id}/simulate` valida **de forma síncrona** el estado y el guardián de derechos/plataforma (`received → analyzing`) *antes* de encolar, de modo que cualquier `409` responde al instante y nada incorrecto llega a la cola.
-  - `ArqJobDispatcher` encola con `_job_id="clip-factory:{job_id}"`, lo que evita ejecuciones concurrentes duplicadas del mismo trabajo. Abre un pool por encolado (no queda ligado a un bucle de eventos cerrado). Si Redis no responde registra `job.enqueue_failed` (nivel `error`), devuelve `503 Service Unavailable` y deja el trabajo en `error` para que pueda reintentarse, en vez de atascado en `analyzing`.
-  - El worker usa `max_jobs=2` (cargas locales de video/GPU sin saturar VRAM), `job_timeout=1800` s, `max_tries=2` y `keep_result=0` (si ARQ conservara el resultado rechazaría re-encolar el mismo `_job_id` durante una hora). Solo se conecta a Redis local.
-  - Los handlers (`run_demo_simulation`, `run_transcribe_job`, `run_clip_render_job`) delegan en `services/job_runner.py`, que abre su **propia sesión** de PostgreSQL, registra inicio/fin/error en `system_logs` y nunca propaga excepciones. La simulación avanza 25 → 60 → 100 y deja el trabajo en `candidate` sin llamar a servicios externos. `run_transcribe_job` (etapa 2.3) y `run_clip_render_job` (etapa 2.4) son reales y están descritos en la sección 5. Si un trabajo no está en el estado esperado (o no existe), el runner lo omite con un `warning` en vez de fallar.
-  - Los trabajos encolados mientras el worker está apagado quedan en Redis y se procesan al arrancarlo.
-- **Consecuencias:** cambiar de ejecutor no afecta a `job_service`. Con `arq`, sin worker en marcha los trabajos simulados se quedan en `analyzing`.
+- **Decision:** `JobDispatcher` is an abstract interface (`services/job_dispatcher.py`) with two implementations selected by `JOB_DISPATCHER_MODE`:
+  - `arq` (default): `ArqJobDispatcher` enqueues in Redis and a **dedicated ARQ worker** (`app/worker.py`) runs the job in another process.
+  - `background`: `BackgroundTaskJobDispatcher` on FastAPI `BackgroundTasks`; kept for quick, deterministic tests and for running without a worker.
+- **In practice:**
+  - The `get_job_dispatcher` dependency returns the implementation for the mode; tests replace it without touching the logic.
+  - `POST /jobs/{id}/simulate` validates the state and the rights/platform guard (`received → analyzing`) **synchronously** *before* enqueuing, so any `409` answers immediately and nothing invalid reaches the queue.
+  - `ArqJobDispatcher` enqueues with `_job_id="clip-factory:{job_id}"`, which prevents duplicate concurrent runs of the same job. It opens one pool per enqueue (so it is not tied to a closed event loop). If Redis does not answer it logs `job.enqueue_failed` (level `error`), returns `503 Service Unavailable` and leaves the job in `error` so it can be retried, instead of stuck in `analyzing`.
+  - The worker uses `max_jobs=2` (local video/GPU workloads without saturating VRAM), `job_timeout=1800` s, `max_tries=2` and `keep_result=0` (if ARQ kept the result it would refuse to re-enqueue the same `_job_id` for an hour). It only connects to local Redis.
+  - The handlers (`run_demo_simulation`, `run_transcribe_job`, `run_clip_render_job`) delegate to `services/job_runner.py`, which opens **its own** PostgreSQL session, records start/end/error in `system_logs` and never propagates exceptions. The simulation advances 25, 60, 100 and leaves the job in `candidate` without calling external services. `run_transcribe_job` and `run_clip_render_job` are real and described in section 5. If a job is not in the expected state (or does not exist), the runner skips it with a `warning` instead of failing.
+  - Jobs enqueued while the worker is off stay in Redis and are processed when it starts.
+- **Consequences:** changing the executor does not affect `job_service`. With `arq`, simulated jobs stay in `analyzing` while no worker is running.
 
-### ADR-003: Lógica de negocio centralizada
+### ADR-003: Centralized business logic
 
-- **Decisión:** toda la lógica vive en `backend/app/services/` y se expone bajo `/api/v1`, para reutilizarla en futuras integraciones MCP. `Rights` se relaciona 1:N con `Source`, y la auditoría queda indexada en `SystemLog`.
-- **Aplicación real:** los routers son delgados (validan entrada y delegan). Los servicios reciben una `Session` y esquemas Pydantic, y lanzan errores de negocio (`NotFoundError` 404, `ConflictError` 409, `BusinessValidationError` 422) que un único manejador convierte en HTTP.
+- **Decision:** all logic lives in `backend/app/services/` and is exposed under `/api/v1`, so other integrations (the MCP server) can reuse it. `Rights` relates 1:N to `Source`, and auditing is indexed in `SystemLog`.
+- **In practice:** routers are thin (validate input and delegate). Services receive a `Session` and Pydantic schemas, and raise business errors (`NotFoundError` 404, `ConflictError` 409, `BusinessValidationError` 422) that a single handler turns into HTTP.
 
-### ADR-004: Servidor MCP local y controlado
+### ADR-004: Local, controlled MCP server
 
-- **Decisión:** Claude Desktop se conecta mediante un servidor MCP **local por `stdio`** (`python -m app.mcp_server`), lanzado por el propio Claude Desktop como proceso hijo. No hay servidor HTTP ni puertos abiertos.
-- **Por qué:** mantiene el principio local-first, evita exponer la API sin autenticación (limitación conocida) y reutiliza las reglas de ADR-003 en lugar de duplicarlas.
-- **Límites duros (por diseño, no configurables):** el servidor no registra herramientas para aprobar clips, publicar, crear/editar/revocar `Rights`, borrar registros ni leer o escribir archivos arbitrarios. Un test verifica la lista exacta de herramientas y que ninguna combine esas capacidades. Aprobar y gestionar derechos son decisiones humanas, en el Dashboard.
-- **Consecuencias:** Claude puede *proponer* trabajo (clips `candidate`, transcripciones, renders) y consultar el estado, pero toda decisión legal o editorial final queda en manos de una persona. Se usa `MCPServer` del SDK 2.x (en la 1.x se llamaba `FastMCP`).
+- **Decision:** AI clients connect through a **local `stdio` MCP server** (`python -m app.mcp_server`), launched by the client itself as a child process. There is no HTTP server and no open port.
+- **Why:** it keeps the local-first principle, avoids exposing the unauthenticated API (a known limit) and reuses the ADR-003 rules instead of duplicating them.
+- **Hard limits (by design, not configurable):** the server registers no tool to approve clips, publish, create/edit/revoke `Rights`, delete records, or read or write arbitrary files. A test checks the exact tool list and that none combines those capabilities. Approving and managing rights are human decisions, made in the dashboard.
+- **Consequences:** the agent can *propose* work (`candidate` clips, transcriptions, renders) and query status, but every final legal or editorial decision stays with a person. It uses `MCPServer` from SDK 2.x (called `FastMCP` in 1.x).
 
-### Decisiones técnicas aplicadas durante el desarrollo
+### Technical decisions applied during development
 
-| Decisión | Motivo |
+| Decision | Reason |
 | --- | --- |
-| Enums guardados como `VARCHAR(32)` (no tipos nativos de PostgreSQL) | Añadir valores en el futuro sin migraciones de `ALTER TYPE`. |
-| Contraseña como `SecretStr` + filtro de logging que enmascara mensajes con `password`, `secret`, `token` | Evitar fugas accidentales en logs y representaciones. |
-| `API_HOST` solo puede ser `127.0.0.1`, `localhost` o `::1` (validado al arrancar) | Imposibilitar exponer la API a la red por configuración. |
-| `Source.file_path` se guarda **relativo a `STORAGE_ROOT`**, en formato posix | Nunca exponer rutas absolutas del sistema; portabilidad. |
-| Archivado **lógico** (`status="archived"` + `archived_at`), sin endpoints `DELETE` | Conservar trazabilidad y evidencia. |
-| Bloqueo duro de derechos y de `published` en el servicio, no en la interfaz | Las reglas valen para cualquier cliente (dashboard, MCP, scripts). |
-| Seed idempotente por clave natural (slug, `evidence_ref`, nombre, `demo_ref`) | Poder repetirlo sin duplicar datos. |
-| Pruebas con transacción exterior + `SAVEPOINT` revertida al final | No ensuciar la base de desarrollo. |
-| Fechas con zona horaria (`DateTime(timezone=True)`, API rechaza fechas sin zona) | Evitar ambigüedad en vigencias de permisos. |
+| Enums stored as `VARCHAR(32)` (not native PostgreSQL types) | Add values later without `ALTER TYPE` migrations. |
+| Password as `SecretStr` plus a logging filter that masks messages containing `password`, `secret`, `token` | Avoid accidental leaks in logs and representations. |
+| `API_HOST` may only be `127.0.0.1`, `localhost` or `::1` (validated at startup) | Make it impossible to expose the API to the network by configuration. |
+| `Source.file_path` stored **relative to `STORAGE_ROOT`**, in posix format | Never expose absolute system paths; portability. |
+| **Logical** archiving (`status="archived"` + `archived_at`), no `DELETE` endpoints | Keep traceability and evidence. |
+| Hard rights and `published` blocks in the service, not in the UI | The rules hold for any client (dashboard, MCP, scripts). |
+| Idempotent seed by natural key (slug, `evidence_ref`, name, `demo_ref`) | Allow repeating it without duplicating data. |
+| Tests with an outer transaction plus a `SAVEPOINT`, rolled back at the end | Keep the development database clean. |
+| Timezone-aware dates (`DateTime(timezone=True)`, the API rejects naive dates) | Avoid ambiguity in rights validity windows. |
+| Subtitle font and size validated against a strict pattern | Prevent filter injection into the FFmpeg `subtitles` filter. |
 
-## 4. Modelo de datos
+## 4. Data model
 
-Siete tablas, con UUID como clave primaria y timestamps con zona horaria. Migraciones: `0001_initial_schema` (5 tablas de la Fase 1) y `0002_add_transcripts_and_clips` (Fase 2, etapa 2.1).
+Seven tables, with UUID primary keys and timezone-aware timestamps. Migrations: `0001_initial_schema` (the 5 base tables) and `0002_add_transcripts_and_clips` (transcripts and clips).
 
 ```
 rights 1 ────< N sources 1 ────< N processing_jobs >──── N 1 channels
-                   │ 1                  │ 0..1                │ 0..1
-                   ├────< N transcripts >┘                    │
-                   └────< N clips >──────────────────────────┘   (clips también → transcripts y jobs)
-                                                         system_logs (auditoría, sin FK)
+                 │ 1                  │ 0..1                │ 0..1
+                 ├────< N transcripts >┘                    │
+                 └────< N clips >──────────────────────────┘   (clips also → transcripts and jobs)
+                                                       system_logs (audit, no FK)
 ```
 
-| Tabla | Propósito | Campos clave |
+| Table | Purpose | Key fields |
 | --- | --- | --- |
-| `channels` | Canales de destino | `slug` (único), `platform` (`youtube_shorts`, `tiktok`, `instagram_reels`, `other`), `status` (`active`, `paused`, `archived`), `editorial_config` (JSONB), `is_demo`, `archived_at` |
-| `rights` | Autorizaciones de uso | `holder_name`, `evidence_ref`, `scope`, `allowed_platforms` (JSONB), `commercial_use_allowed`, `valid_from`/`valid_until`, `verification_status` (`pending`, `verified`, `expired`, `revoked`, `ambiguous`) |
-| `sources` | Material de origen | `source_type` (`local_file`, `creator_delivery`, `authorized_url`, `demo`), `file_path`, `sha256_checksum` (índice), `file_size_bytes`, `status` (`registered`, `verified`, `blocked`, `archived`), `rights_id` → `rights.id` (nullable, índice) |
-| `processing_jobs` | Trabajos de procesamiento | `job_type`, `status` (10 estados), `priority`, `channel_id`, `source_id` (ambos nullable e indexados), `input_payload`/`output_payload` (JSONB), `progress` (CHECK 0–100), `error_message`, `started_at`, `completed_at` |
-| `system_logs` | Auditoría | `level`, `event`, `component`, `entity_type`, `entity_id`, `message`, `metadata_json` (JSONB), `created_at`; índices en nivel, evento, componente, entidad y fecha |
+| `channels` | Target channels | `slug` (unique), `platform` (`youtube_shorts`, `tiktok`, `instagram_reels`, `other`), `status` (`active`, `paused`, `archived`), `editorial_config` (JSONB), `is_demo`, `archived_at` |
+| `rights` | Usage authorizations | `holder_name`, `evidence_ref`, `scope`, `allowed_platforms` (JSONB), `commercial_use_allowed`, `valid_from`/`valid_until`, `verification_status` (`pending`, `verified`, `expired`, `revoked`, `ambiguous`) |
+| `sources` | Source material | `source_type` (`local_file`, `creator_delivery`, `authorized_url`, `demo`), `file_path`, `sha256_checksum` (indexed), `file_size_bytes`, `status` (`registered`, `verified`, `blocked`, `archived`), `rights_id` → `rights.id` (nullable, indexed) |
+| `processing_jobs` | Processing jobs | `job_type`, `status` (10 states), `priority`, `channel_id`, `source_id` (both nullable and indexed), `input_payload`/`output_payload` (JSONB), `progress` (CHECK 0-100), `error_message`, `started_at`, `completed_at` |
+| `system_logs` | Audit | `level`, `event`, `component`, `entity_type`, `entity_id`, `message`, `metadata_json` (JSONB), `created_at`; indexes on level, event, component, entity and date |
+| `transcripts` | Transcripts of a source | `source_id` (required), `job_id`, `language`, `model_name`, `full_text`, `segments` (JSONB: list of `{start, end, text}`), `duration_seconds`, `status` (`pending`, `completed`, `failed`) |
+| `clips` | Candidate clips | `source_id` (required), `channel_id`, `transcript_id`, `job_id`, `title`, `start_sec`/`end_sec` (CHECK `start_sec >= 0` and `end_sec > start_sec`), `editorial_score` (CHECK 0-100), `output_path`/`subtitle_path` (relative to `STORAGE_ROOT`), `aspect_ratio` (`9:16` by default), `status` (`candidate`, `rendering`, `review`, `approved`, `rejected`, `error`) |
 
-Tablas de la Fase 2 (etapa 2.1):
+Every business table carries `is_demo` to tell demonstration data apart.
 
-| Tabla | Propósito | Campos clave |
-| --- | --- | --- |
-| `transcripts` | Transcripciones de una fuente | `source_id` (obligatorio), `job_id`, `language`, `model_name`, `full_text`, `segments` (JSONB: lista de `{start, end, text}`), `duration_seconds`, `status` (`pending`, `completed`, `failed`) |
-| `clips` | Clips candidatos a publicar | `source_id` (obligatorio), `channel_id`, `transcript_id`, `job_id`, `title`, `start_sec`/`end_sec` (CHECK `start_sec >= 0` y `end_sec > start_sec`), `editorial_score` (CHECK 0–100), `output_path`/`subtitle_path` (relativas a `STORAGE_ROOT`), `aspect_ratio` (`9:16` por defecto), `status` (`candidate`, `rendering`, `review`, `approved`, `rejected`, `error`) |
+## 5. Business rules
 
-Todas las tablas de negocio llevan `is_demo` para distinguir los datos de demostración.
+### Job state machine
 
-## 5. Reglas de negocio
-
-### Máquina de estados de trabajos
-
-Definida explícitamente en `job_service.ALLOWED_TRANSITIONS`:
+Defined explicitly in `job_service.ALLOWED_TRANSITIONS`:
 
 ```
-received → analyzing → candidate → editing → review → approved → scheduled → (published: BLOQUEADO)
-   review → editing | scheduled → approved           (retrocesos permitidos)
-   cualquier estado no terminal → rejected | error
-   error → received (reintento) | rejected
-   rejected y published son terminales
+received → analyzing → candidate → editing → review → approved → scheduled → (published: BLOCKED)
+   review → editing | scheduled → approved           (backward moves allowed)
+   any non-terminal state → rejected | error
+   error → received (retry) | rejected
+   rejected and published are terminal
 ```
 
-Cada transición actualiza `started_at`/`completed_at`/`progress`/`error_message` según corresponda y escribe una entrada en `system_logs`.
+Each transition updates `started_at`/`completed_at`/`progress`/`error_message` as appropriate and writes an entry to `system_logs`.
 
-### Control de derechos (`is_rights_valid`)
+### Rights control (`is_rights_valid`)
 
-Un permiso es válido solo si `verification_status == verified` y la fecha actual está dentro de `valid_from`/`valid_until`. Se rechaza con motivo explícito si el permiso falta, está `pending`, `expired`, `revoked`, `ambiguous`, aún no vigente o vencido por fecha. Una fuente `blocked` o `archived` tampoco está autorizada.
+A permission is valid only if `verification_status == verified` and the current date is inside `valid_from`/`valid_until`. It is rejected with an explicit reason if the permission is missing, `pending`, `expired`, `revoked`, `ambiguous`, not yet valid, or expired by date. A `blocked` or `archived` source is not authorized either.
 
-Las transiciones a `analyzing`, `editing`, `approved` y `scheduled` de un trabajo con fuente exigen esa autorización; si falla: `409 Conflict` y un `warning` persistido en `system_logs`.
+Transitions to `analyzing`, `editing`, `approved` and `scheduled` of a job with a source require that authorization; if it fails: `409 Conflict` and a persisted `warning` in `system_logs`.
 
-**Plataforma (desde la etapa 2.1):** cuando la operación involucra una fuente y un canal, además se exige que `channel.platform` esté en `rights.allowed_platforms` (si la lista no está vacía). Aplica a las mismas transiciones de trabajos y a la aprobación de un clip (`status → approved`, que además exige permiso verificado y vigente). Un clip se evalúa con el canal resultante de la misma petición, sin persistir cambios si se bloquea.
+**Platform:** when an operation involves both a source and a channel, `channel.platform` must also be in `rights.allowed_platforms` (if the list is not empty). This applies to the same job transitions and to approving a clip (`status → approved`, which also requires verified, current rights). A clip is evaluated against the channel resulting from the same request, without persisting anything if it is blocked.
 
-### Bloqueo de publicación (Fase 1)
+### Publishing block
 
-Pasar un trabajo a `published` devuelve siempre `409 Conflict` (se comprueba antes que cualquier otra regla) y registra el evento `job.publish_blocked`.
+Moving a job to `published` always returns `409 Conflict` (checked before any other rule) and records the `job.publish_blocked` event.
 
-### Almacenamiento seguro (`services/storage.py`)
+### Safe storage (`services/storage.py`)
 
-`resolve_in_storage` resuelve con `Path.resolve()` y exige que el resultado quede estrictamente dentro de `STORAGE_ROOT`; rechaza rutas vacías, caracteres inválidos (`< > " | ? * :` en rutas relativas, NUL), `..` que escape y rutas absolutas externas. Calcula SHA-256 y tamaño por lectura en bloques, **sin copiar** el archivo, y detecta duplicados por checksum entre fuentes no archivadas.
+`resolve_in_storage` resolves with `Path.resolve()` and requires the result to stay strictly inside `STORAGE_ROOT`; it rejects empty paths, invalid characters (`< > " | ? * :` in relative paths, NUL), `..` that escapes, and external absolute paths. It computes SHA-256 and size by chunked reads, **without copying** the file, and detects duplicates by checksum among non-archived sources.
 
-### Transcripción local (etapa 2.3)
+### Local transcription
 
-`POST /api/v1/sources/{id}/transcribe` valida de forma síncrona que la fuente tenga `file_path` con un archivo existente dentro de `STORAGE_ROOT` (`422`) y aplica el guardián de derechos (y de plataforma si hay `channel_id`, `409`). Crea un trabajo `transcribe` ya en `analyzing` y lo encola. El worker (`job_runner.execute_transcribe`) revalida los derechos al ejecutar y:
+`POST /api/v1/sources/{id}/transcribe` synchronously validates that the source has a `file_path` with an existing file inside `STORAGE_ROOT` (`422`) and applies the rights guard (and the platform guard if there is a `channel_id`, `409`). It creates a `transcribe` job already in `analyzing` and enqueues it. The worker (`job_runner.execute_transcribe`) revalidates rights when it runs and:
 
-1. extrae el audio con `media_service.extract_audio_wav` (`ffmpeg -vn -ac 1 -ar 16000 -c:a pcm_s16le`) a `storage/processing/{job_id}.wav` (progreso 30);
-2. transcribe con `transcription_service.transcribe_audio` (progreso 75). Con `WHISPER_DEVICE=auto` intenta CUDA (`float16`) y cae a CPU (`int8`) si falla; en Windows registra las carpetas `bin/` de las ruedas `nvidia-*` con `os.add_dll_directory`. El WAV se lee con `wave`/numpy y se pasa como arreglo, para no depender de la versión de PyAV;
-3. guarda el `Transcript` y deja el trabajo en `candidate` (100 %) con `output_payload` (`transcript_id`, `device_used`, `language`, `segments_count`…). El WAV temporal se borra siempre (`finally`). Un audio sin voz deja el trabajo en `error`.
+1. extracts audio with `media_service.extract_audio_wav` (`ffmpeg -vn -ac 1 -ar 16000 -c:a pcm_s16le`) to `storage/processing/{job_id}.wav` (progress 30);
+2. transcribes with `transcription_service.transcribe_audio` (progress 75). With `WHISPER_DEVICE=auto` it tries CUDA (`float16`) and falls back to CPU (`int8`) on failure; on Windows it registers the `bin/` folders of the `nvidia-*` wheels with `os.add_dll_directory`. The WAV is read with `wave`/numpy and passed as an array, so it does not depend on the PyAV version;
+3. stores the `Transcript` and leaves the job in `candidate` (100 %) with an `output_payload` (`transcript_id`, `device_used`, `language`, `segments_count`...). The temporary WAV is always deleted (`finally`). Audio with no speech leaves the job in `error`.
 
-Un candado serializa las transcripciones dentro de cada proceso para no saturar la VRAM (8 GB en la RTX 4060).
+A lock serializes transcriptions within each process so VRAM is not saturated.
 
-### Clip Engine (etapa 2.4)
+### Clip Engine
 
-`POST /api/v1/clips/{id}/render` valida el clip, que la fuente tenga archivo (`422`) y el guardián de derechos y plataforma (`409`); crea un trabajo `clip_render` en `editing`, pone el clip en `rendering` y encola. Solo se re-renderizan clips en `candidate`, `review`, `rejected` o `error`. El worker (`job_runner.execute_clip_render`) revalida derechos al ejecutar y:
+`POST /api/v1/clips/{id}/render` validates the clip, that the source has a file (`422`) and the rights and platform guard (`409`); it creates a `clip_render` job in `editing`, sets the clip to `rendering` and enqueues. Only clips in `candidate`, `review`, `rejected` or `error` can be re-rendered. The worker (`job_runner.execute_clip_render`) revalidates rights when it runs and:
 
-1. genera el `.srt` con `generate_clip_srt` (función pura: filtra los segmentos que se solapan con el clip, resta `start_sec` y recorta a la duración) o lo omite si no hay transcripción o segmentos en el rango (progreso 30);
-2. renderiza con `clip_render_service.render_clip_video` (progreso 80): `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920`, subtítulos quemados, `loudnorm=I=-14:TP=-1.5:LRA=11` y AAC 192 kbit/s a 48 kHz, MP4 con `+faststart`. Escribe en `storage/processing/{job_id}.mp4` y lo mueve de forma atómica a `storage/completed/{clip_id}.mp4`; el temporal se borra siempre. FFmpeg corre con `cwd=STORAGE_ROOT` y rutas **relativas con `/`**, lo que evita el problema de las rutas con unidad (`C:`) dentro del filtro `subtitles` en Windows;
-3. codifica según `FFMPEG_VIDEO_ENCODER` (`auto`: NVENC y, si falla, `libx264 -preset fast -crf 20`);
-4. deja el clip **y** el trabajo en `review` (100 %). **Nunca** pasa a `approved` ni `published`: la aprobación es humana (`PATCH /clips/{id}`) y vuelve a exigir permiso válido y plataforma permitida.
+1. generates the `.srt` with `generate_clip_srt` (a pure function: it filters the segments overlapping the clip, subtracts `start_sec` and trims to the duration) or skips it if there is no transcript or no segments in range (progress 30);
+2. renders with `clip_render_service.render_clip_video` (progress 80): `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920`, burned-in subtitles (font and size from `SUBTITLE_FONT`/`SUBTITLE_FONT_SIZE`), `loudnorm=I=-14:TP=-1.5:LRA=11` and AAC 192 kbit/s at 48 kHz, MP4 with `+faststart`. It writes to `storage/processing/{job_id}.mp4` and atomically moves it to `storage/completed/{clip_id}.mp4`; the temporary file is always deleted. FFmpeg runs with `cwd=STORAGE_ROOT` and **relative paths with `/`**, which avoids the problem of drive-letter paths (`C:`) inside the `subtitles` filter on Windows;
+3. encodes according to `FFMPEG_VIDEO_ENCODER` (`auto`: NVENC and, if it fails, `libx264 -preset fast -crf 20`);
+4. leaves the clip **and** the job in `review` (100 %). It **never** moves to `approved` or `published`: approval is human (`PATCH /clips/{id}`) and again requires valid rights and an allowed platform.
 
-Si algo falla, el trabajo y el clip quedan en `error` con un mensaje sin rutas del sistema. `GET /api/v1/clips/{id}/media` sirve el MP4 (`FileResponse`, con `Range`) tras validar `output_path` con `storage.py`; responde `404` si aún no hay video.
+If anything fails, the job and the clip end in `error` with a message that contains no system paths. `GET /api/v1/clips/{id}/media` serves the MP4 (`FileResponse`, with `Range`) after validating `output_path` with `storage.py`; it answers `404` if there is no video yet.
 
-### Servidor MCP (etapa 2.5)
+### MCP server
 
-`app/mcp_server.py` registra 11 herramientas con `MCPServer("clip-factory")` y las ejecuta siempre a través de `app/services/` con una sesión propia de SQLAlchemy:
+`app/mcp_server.py` registers 11 tools with `MCPServer("clip-factory")` and always runs them through `app/services/` with its own SQLAlchemy session:
 
-| Tipo | Herramientas |
+| Type | Tools |
 | --- | --- |
-| Lectura (datos no sensibles) | `get_system_overview`, `list_channels`, `list_sources` (con autorización efectiva), `list_transcripts`, `get_transcript` (texto completo y segmentos), `list_clips`, `list_jobs`, `list_recent_logs` |
-| Escritura controlada | `propose_clip_candidate` (siempre `candidate`; valida tiempos, la transcripción y su duración), `enqueue_transcription` y `enqueue_clip_render` (mismo servicio y mismo guardián de derechos/plataforma que `POST /sources/{id}/transcribe` y `POST /clips/{id}/render`) |
+| Read (non-sensitive data) | `get_system_overview`, `list_channels`, `list_sources` (with effective authorization), `list_transcripts`, `get_transcript` (full text and segments), `list_clips`, `list_jobs`, `list_recent_logs` |
+| Controlled write | `propose_clip_candidate` (always `candidate`; validates timing, the transcript and its duration), `enqueue_transcription` and `enqueue_clip_render` (same service and same rights/platform guard as `POST /sources/{id}/transcribe` and `POST /clips/{id}/render`) |
 
-- **Auditoría:** las escrituras y los bloqueos quedan en `system_logs` con `component="mcp"` (`mcp.clip_proposed`, `mcp.transcription_enqueued`, `mcp.clip_render_enqueued`, `mcp.*_blocked` para `409` y `mcp.*_failed` para el resto). Las lecturas no se auditan, para no saturar el registro.
-- **Errores:** los errores de negocio (`AppError`) y de validación se convierten en errores de herramienta con un mensaje claro; si faltan derechos o la plataforma no está permitida, no se encola nada.
-- **Dispatcher:** el servidor exige `JOB_DISPATCHER_MODE=arq` (no tiene bucle de `BackgroundTasks`); en modo `background` rechaza las herramientas de encolado.
-- **stdout reservado al protocolo:** en `stdio`, stdout es el canal JSON-RPC. El servidor configura el logging hacia `stderr` y no importa `app.main`; una prueba arranca el proceso real y comprueba que stdout queda vacío.
+- **Auditing:** writes and blocks are recorded in `system_logs` with `component="mcp"` (`mcp.clip_proposed`, `mcp.transcription_enqueued`, `mcp.clip_render_enqueued`, `mcp.*_blocked` for `409` and `mcp.*_failed` for the rest). Reads are not audited, to avoid flooding the log.
+- **Errors:** business (`AppError`) and validation errors become tool errors with a clear message; if rights are missing or the platform is not allowed, nothing is enqueued.
+- **Dispatcher:** the server requires `JOB_DISPATCHER_MODE=arq` (it has no `BackgroundTasks` loop); in `background` mode it rejects the enqueue tools.
+- **stdout reserved for the protocol:** over `stdio`, stdout is the JSON-RPC channel. The server sends logging to `stderr` and does not import `app.main`; a test starts the real process and checks that stdout stays empty.
 
-## 6. Seguridad y cumplimiento en v0.2
+## 6. Security and compliance
 
-- **Red:** todo ligado a `127.0.0.1` (API, Vite, PostgreSQL y Redis en Docker). La API no se puede configurar para escuchar fuera de loopback.
-- **CORS:** solo los orígenes de `CORS_ORIGINS`; sin credenciales.
-- **Secretos:** ningún secreto real en el repositorio; `.env` está ignorado por Git y `.env.example` solo trae marcadores. `/api/v1/settings` y las respuestas de la API nunca incluyen contraseñas ni rutas absolutas del sistema.
-- **Auditoría:** `record_log` sustituye por `[REDACTED]` el valor de cualquier clave que contenga `password`, `secret`, `token` o `key` antes de guardar.
-- **Validación de entrada:** esquemas Pydantic estrictos (`extra="forbid"` en actualizaciones, plataformas permitidas validadas, fechas con zona, URLs `http(s)`).
-- **Ejecución de herramientas externas:** FFmpeg y ffprobe se invocan solo con listas de argumentos y `shell=False`, con rutas validadas dentro de `STORAGE_ROOT`; la salida de error se resume sin rutas absolutas.
-- **Servidor MCP:** transporte `stdio` (sin puertos), sin herramientas de aprobación, publicación, edición de `Rights`, borrado ni acceso a archivos arbitrarios; todo pasa por `app/services/` y se audita con `component="mcp"` (ADR-004). Sus respuestas solo incluyen datos no sensibles y rutas relativas a `storage/`.
-- **Cumplimiento:** el sistema exige un `Rights` verificado y vigente para avanzar trabajos, transcribir, renderizar y aprobar clips, y no permite publicar. No sustituye la revisión legal de cada acuerdo.
+- **Network:** everything is bound to `127.0.0.1` (API, Vite, and PostgreSQL and Redis in Docker). The API cannot be configured to listen outside loopback.
+- **CORS:** only the origins in `CORS_ORIGINS`; no credentials.
+- **Secrets:** no real secret in the repository; `.env` is ignored by Git and `.env.example` only has placeholders. `/api/v1/settings` and API responses never include passwords or absolute system paths.
+- **Auditing:** `record_log` replaces with `[REDACTED]` the value of any key containing `password`, `secret`, `token` or `key` before saving.
+- **Input validation:** strict Pydantic schemas (`extra="forbid"` on updates, validated allowed platforms, timezone-aware dates, `http(s)` URLs).
+- **External tool execution:** FFmpeg and ffprobe are invoked only with argument lists and `shell=False`, with paths validated inside `STORAGE_ROOT`; error output is summarized without absolute paths.
+- **MCP server:** `stdio` transport (no ports), no tools for approval, publishing, `Rights` editing, deletion or arbitrary file access; everything goes through `app/services/` and is audited with `component="mcp"` (ADR-004). Its responses include only non-sensitive data and paths relative to `storage/`.
+- **Compliance:** the system requires verified, current `Rights` to advance jobs, transcribe, render and approve clips, and does not allow publishing. It does not replace a legal review of each agreement.
 
-## 7. Limitaciones conocidas
+See also [SECURITY.md](../SECURITY.md).
 
-- **Sin autenticación ni autorización:** la API confía en el aislamiento por loopback, y el servidor MCP en que solo Claude Desktop (local) lo lanza. Debe resolverse antes de exponer cualquier integración remota (n8n, acceso desde otra máquina).
-- **MCP:** las lecturas no se auditan; cada lista devuelve hasta 200 registros sin paginación; las herramientas de encolado exigen `JOB_DISPATCHER_MODE=arq` y el worker en marcha. Claude puede proponer clips candidatos pero no hay detección automática de momentos en el backend.
-- **`commercial_use_allowed` es informativo.** Desde la etapa 2.1 el guardián **sí** valida `allowed_platforms`: si la lista no está vacía y la plataforma del canal no figura en ella, bloquea con `409` y registra un `warning` (`job.platform_blocked` / `clip.platform_blocked`). Una lista vacía significa «sin restricción».
-- **Sin publicación ni selección automática de clips:** los candidatos se crean a mano; la publicación real sigue bloqueada por diseño.
-- **Un único tipo de render:** vertical 9:16 con recorte central (`crop`) y un solo estilo de subtítulos; no hay reencuadre inteligente ni edición adicional.
-- **Dependencias de la máquina:** FFmpeg debe estar instalado y en el `PATH` del worker; el modelo de Whisper se descarga la primera vez. La transcripción procesa un trabajo a la vez por proceso.
-- **El worker ARQ debe estar en marcha** para que los trabajos encolados avancen (con `JOB_DISPATCHER_MODE=arq`). Si el worker se detiene en mitad de una ejecución, ese trabajo queda en `analyzing` hasta que se reintente a mano.
-- **Sin `DELETE`:** solo archivado lógico; la limpieza de datos temporales requiere SQL.
-- **Paginación básica:** `limit` (máx. 500) y `offset`, sin totales; el dashboard carga hasta 500 registros por lista. El dashboard muestra clips (`/clips`) pero aún no transcripciones ni el modo del dispatcher.
-- **Sin máquina de estados completa para clips:** se protege el paso a `approved` (derechos y plataforma) y el render solo parte de ciertos estados; el resto de cambios vía `PATCH` es libre.
-- **Dependencias del backend sin fijar** (`pyproject.toml` sin lockfile); ARQ obliga a `redis-py` 5.x. El dashboard sí fija versiones con `package-lock.json`.
-- **Sin CI ni pruebas del dashboard:** la interfaz se verificó con `tsc`, el build y pruebas manuales; el backend tiene 193 pruebas automatizadas (FFmpeg y Whisper se simulan en ellas; la ejecución real se verificó a mano con NVENC y CUDA).
-- **Sin política de retención** para `system_logs`.
+## 7. Known limitations
 
-## 8. Mapa de integración de la Fase 2 (resultado)
+- **No authentication or authorization:** the API relies on loopback isolation, and the MCP server on the fact that only a local client launches it. This must be solved before exposing any remote integration (n8n, access from another machine).
+- **MCP:** reads are not audited; each list returns up to 200 records without pagination; the enqueue tools require `JOB_DISPATCHER_MODE=arq` and a running worker. The agent can propose candidate clips but the backend has no automatic moment detection.
+- **`commercial_use_allowed` is informational.** The guard **does** validate `allowed_platforms`: if the list is not empty and the channel platform is not in it, it blocks with `409` and records a `warning` (`job.platform_blocked` / `clip.platform_blocked`). An empty list means "no restriction".
+- **No publishing or automatic clip selection:** candidates are created by hand; real publishing stays blocked by design.
+- **A single render type:** vertical 9:16 with center crop and a single subtitle style (SRT burned in, configurable font and size); no smart reframing or extra editing, and no `.ass` styling.
+- **Machine dependencies:** FFmpeg must be installed and on the worker's `PATH`; the Whisper model is downloaded on first use. Transcription processes one job at a time per process.
+- **The ARQ worker must be running** for queued jobs to advance (with `JOB_DISPATCHER_MODE=arq`). If the worker stops mid-run, that job stays in `analyzing` until it is retried by hand.
+- **No `DELETE`:** only logical archiving; cleaning temporary data requires SQL.
+- **Basic pagination:** `limit` (max 500) and `offset`, no totals; the dashboard loads up to 500 records per list. The dashboard shows clips (`/clips`) but not yet transcripts.
+- **No full state machine for clips:** the move to `approved` is protected (rights and platform) and rendering only starts from certain states; other changes through `PATCH` are free.
+- **Backend dependencies are not pinned** (`pyproject.toml`, no lockfile); ARQ forces `redis-py` 5.x. The dashboard does pin versions with `package-lock.json`.
+- **No dashboard tests:** the interface is verified with `tsc`, the build and manual testing. The backend has 200 automated tests (FFmpeg and Whisper are mocked in them; real execution was verified by hand with NVENC and CUDA). CI runs the backend checks and the dashboard build.
+- **No retention policy** for `system_logs`.
 
-| Capacidad | Dónde se conecta | Enfoque |
+## 8. Integration map
+
+| Capability | Where it connects | Approach |
 | --- | --- | --- |
-| **ARQ** ✅ *(etapa 2.2)* | `services/job_dispatcher.py` (`ArqJobDispatcher`), `app/worker.py`, `services/job_runner.py` | Hecho: encola solo el `job_id` en Redis y el worker abre su propia sesión y usa `job_service.transition_job`/`set_progress`, por lo que el control de derechos se mantiene. |
-| **FFmpeg** ✅ *(etapas 2.3 y 2.4)* | `services/media_service.py`, `services/clip_render_service.py` | Hecho: extracción de audio y render 9:16 con NVENC, leyendo con `storage.resolve_in_storage`, escribiendo en `processing/` y publicando en `completed/`, con metadatos en `output_payload`. Proceso nativo de Windows (ADR-001). |
-| **Whisper local (GPU RTX 4060)** ✅ *(etapa 2.3)* | `services/transcription_service.py` | Hecho: faster-whisper nativo en Windows con CUDA (`float16`) y respaldo a CPU. Con 8 GB de VRAM conviene `small` o `medium`; `large-v3` queda justo. Siguiente paso natural: selección automática de clips a partir de la transcripción. |
-| **n8n** | Llamadas HTTP a `/api/v1` | Contenedor propio ligado a `127.0.0.1`. **Requiere antes** autenticación en la API (sección 7). Usaría los mismos endpoints, por lo que hereda las reglas de derechos. |
-| **MCP** ✅ *(etapa 2.5)* | `app/mcp_server.py` | Hecho: 11 herramientas locales por `stdio` que invocan `backend/app/services/`, traducen `AppError` a errores de herramienta y auditan con `component="mcp"`. Es la razón de la ADR-003: las reglas no están en los routers. Límites duros en ADR-004. |
-| **Publicación real** | `job_service.transition_job` | Hoy bloqueada por diseño. Habilitarla debe ser una decisión explícita (bandera de configuración, revisión humana previa y auditoría), nunca un efecto lateral de otra integración. |
+| **ARQ** (done) | `services/job_dispatcher.py` (`ArqJobDispatcher`), `app/worker.py`, `services/job_runner.py` | Enqueues only the `job_id` in Redis; the worker opens its own session and uses `job_service.transition_job`/`set_progress`, so the rights control is preserved. |
+| **FFmpeg** (done) | `services/media_service.py`, `services/clip_render_service.py` | Audio extraction and 9:16 render with NVENC (or `libx264`), reading through `storage.resolve_in_storage`, writing to `processing/` and publishing to `completed/`, with metadata in `output_payload`. Runs as a native process (ADR-001). |
+| **Local Whisper** (done) | `services/transcription_service.py` | Native faster-whisper with CUDA (`float16`) and a CPU fallback. With 8 GB of VRAM, `small` or `medium` fit comfortably; `large-v3` is tight. |
+| **n8n** | HTTP calls to `/api/v1` | Own container bound to `127.0.0.1`. **Requires** API authentication first (section 7). It would use the same endpoints, so it inherits the rights rules. |
+| **MCP** (done) | `app/mcp_server.py` | 11 local tools over `stdio` that call `backend/app/services/`, translate `AppError` into tool errors and audit with `component="mcp"`. This is the reason for ADR-003: the rules are not in the routers. Hard limits in ADR-004. |
+| **Real publishing** | `job_service.transition_job` | Blocked by design today. Enabling it must be an explicit decision (a configuration flag, prior human review and auditing), never a side effect of another integration. |
 
-## 9. Hoja de ruta (Fase 3)
+## 9. Roadmap
 
-Propuesta ordenada por dependencias; nada de esto está implementado en `v0.2.0`.
+Ordered by dependencies; none of this is implemented in `v0.2.0`.
 
-1. **Autenticación local de la API.** Prerrequisito de cualquier integración que salga del equipo (n8n, otra máquina). Opciones: token local por cabecera o usuarios con roles; el servidor MCP seguiría siendo local.
-2. **Operación y calidad.** Fijar dependencias (lockfile del backend), CI (`ruff`, `pytest`, `tsc`, build), pruebas del dashboard, retención de `system_logs` y copias de seguridad de PostgreSQL.
-3. **Dashboard completo del pipeline.** Ver y revisar transcripciones, editar el rango de un clip, aprobar por lote y mostrar la actividad `component="mcp"` y el modo del dispatcher.
-4. **Selección asistida de clips.** Que Claude (vía MCP) o un servicio local puntúe momentos de la transcripción y proponga candidatos con `editorial_score`; siempre como `candidate`, sin saltarse la revisión humana.
-5. **Render avanzado.** Reencuadre inteligente (seguimiento de rostro), estilos de subtítulos, subtítulos por palabra, otros formatos de aspecto y códecs; programación de GPU para varios trabajos a la vez.
-6. **Reglas de derechos más finas.** Hacer cumplir también `commercial_use_allowed` y restricciones por canal; alertas de permisos próximos a vencer.
-7. **n8n.** Automatizaciones locales sobre `/api/v1` (con autenticación), por ejemplo avisos cuando un clip llega a `review`.
-8. **Publicación asistida (decisión explícita).** Solo con aprobación humana por clip, bandera de configuración, auditoría completa y revisión legal previa; hoy está bloqueada por diseño y nada la habilita de forma implícita.
+**Next (`v0.3.0`)**
+
+1. `.ass` subtitle support.
+2. A transcripts view in the dashboard.
+3. Recovery of jobs left stuck when the worker stops mid-run.
+
+**Later**
+
+4. **Local API authentication.** A prerequisite for any integration that leaves the machine (n8n, another computer). Options: a local header token, or users with roles; the MCP server would stay local.
+5. **Operations and quality.** Pin backend dependencies (lockfile), dashboard tests, `system_logs` retention and PostgreSQL backups.
+6. **Full pipeline dashboard.** Edit a clip range, batch approval, and show `component="mcp"` activity and the dispatcher mode.
+7. **Assisted clip selection.** Let an AI client (via MCP) or a local service score moments in the transcript and propose candidates with `editorial_score`; always as `candidate`, never skipping human review.
+8. **Advanced render.** Smart reframing (face tracking), word-level subtitles, other aspect ratios and codecs; GPU scheduling for several concurrent jobs.
+9. **Finer rights rules.** Also enforce `commercial_use_allowed` and per-channel restrictions; alerts for permissions about to expire.
+10. **n8n.** Local automations on `/api/v1` (with authentication), for example notifications when a clip reaches `review`.
+11. **Assisted publishing (explicit decision).** Only with per-clip human approval, a configuration flag, full auditing and prior legal review; it is blocked by design today and nothing enables it implicitly.

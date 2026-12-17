@@ -1,431 +1,473 @@
-# Configuración – CLIP FACTORY v0.2.0
+# Setup: CLIP FACTORY v0.2.0
 
-Guía reproducible para Windows 11 (PowerShell). Todos los comandos asumen que partes de la **raíz del repositorio** salvo que se indique otra carpeta.
+Reproducible setup for Windows 11, macOS and Linux. Every command assumes you start from the **repository root** unless stated otherwise. Each step gives a Bash version (macOS/Linux) and a PowerShell version (Windows).
 
-## Prerrequisitos
+## Prerequisites
 
-| Herramienta | Versión | Comprobar con |
+| Tool | Version | Check with |
 | --- | --- | --- |
-| Python | 3.12 o superior | `python --version` |
-| Node.js | 24 o superior | `node --version` |
-| Git | cualquiera reciente | `git --version` |
-| Docker Desktop (WSL2 habilitado) | cualquiera reciente | `docker --version` |
+| Python | 3.12 or newer | `python3 --version` (Windows: `python --version`) |
+| Node.js | 22 or newer | `node --version` |
+| Git | any recent version | `git --version` |
+| Docker | Docker Desktop (Windows/macOS, WSL2 on Windows) or Docker Engine + Compose (Linux) | `docker --version` |
+| FFmpeg | any recent version | `ffmpeg -version` |
 
-## 1. Variables de entorno
+An NVIDIA GPU is optional. Without it, Whisper and the video encoder fall back to CPU.
+
+## 1. Environment variables
+
+```bash
+cp .env.example .env
+```
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-El `.env` de la raíz lo leen el backend y Docker Compose. **No se versiona.** Todos los valores de ejemplo son locales (`127.0.0.1`); `POSTGRES_PASSWORD=change_me_local_only` es solo un marcador: puedes cambiarlo, pero hazlo **antes** del primer arranque (ver *Contraseña de PostgreSQL rechazada* más abajo).
+The root `.env` is read by the backend and by Docker Compose. **It is not versioned.** All example values are local (`127.0.0.1`); `POSTGRES_PASSWORD=change_me_local_only` is only a placeholder. You can change it, but do it **before** the first start (see *PostgreSQL password rejected* below).
 
-El backend falla al arrancar si faltan `POSTGRES_DB`, `POSTGRES_USER` o `POSTGRES_PASSWORD`, o si `API_HOST` o `REDIS_HOST` no son locales.
+The backend refuses to start if `POSTGRES_DB`, `POSTGRES_USER` or `POSTGRES_PASSWORD` are missing, or if `API_HOST` or `REDIS_HOST` are not local.
 
-`JOB_DISPATCHER_MODE` elige cómo se ejecutan los trabajos:
+`JOB_DISPATCHER_MODE` chooses how jobs run:
 
-- `arq` (valor de `.env.example`): cola real sobre Redis; requiere el **worker ARQ** en marcha (sección 3).
-- `background`: `BackgroundTasks` dentro de la propia API, sin worker. Útil para pruebas rápidas.
+- `arq` (the `.env.example` value): a real queue on Redis; requires the **ARQ worker** (section 3).
+- `background`: FastAPI `BackgroundTasks` inside the API itself, no worker. Handy for quick tests.
 
-Si actualizas desde una versión anterior, añade `JOB_DISPATCHER_MODE=arq` a tu `.env` (si falta, el valor por defecto también es `arq`).
+Local transcription, rendering and subtitles (all optional; defaults are the `.env.example` values):
 
-Transcripción local y herramientas de medios (todas opcionales; los valores por defecto son los de `.env.example`):
-
-| Variable | Valores | Para qué sirve |
+| Variable | Values | Purpose |
 | --- | --- | --- |
-| `WHISPER_MODEL` | `tiny`, `base`, `small` (por defecto), `medium`, `large-v3`… | Modelo de faster-whisper. Se descarga la primera vez a la caché de Hugging Face del usuario. |
-| `WHISPER_DEVICE` | `auto` (por defecto), `cuda`, `cpu` | `auto` intenta la GPU NVIDIA y cae a CPU si CUDA no está disponible. |
-| `WHISPER_COMPUTE_TYPE` | `auto` (por defecto), `float16`, `int8_float16`, `int8`, `float32` | `auto` usa `float16` en CUDA e `int8` en CPU. |
-| `FFMPEG_BIN` / `FFPROBE_BIN` | `ffmpeg` / `ffprobe` (por defecto) | Nombre o ruta completa de los binarios si no están en el `PATH`. |
-| `FFMPEG_VIDEO_ENCODER` | `auto` (por defecto), `h264_nvenc`, `libx264` | Codificador del render de clips. `auto` usa la GPU NVIDIA (`h264_nvenc`) y, si falla, cae a CPU (`libx264`, `-preset fast -crf 20`). |
+| `WHISPER_MODEL` | `tiny`, `base`, `small` (default), `medium`, `large-v3`... | faster-whisper model. Downloaded on first use into the Hugging Face cache of the current user. |
+| `WHISPER_DEVICE` | `auto` (default), `cuda`, `cpu` | `auto` tries the NVIDIA GPU and falls back to CPU if CUDA is unavailable. |
+| `WHISPER_COMPUTE_TYPE` | `auto` (default), `float16`, `int8_float16`, `int8`, `float32` | `auto` uses `float16` on CUDA and `int8` on CPU. |
+| `FFMPEG_BIN` / `FFPROBE_BIN` | `ffmpeg` / `ffprobe` (default) | Name or full path of the binaries if they are not on `PATH`. |
+| `FFMPEG_VIDEO_ENCODER` | `auto` (default), `h264_nvenc`, `libx264` | Clip render encoder. `auto` uses the NVIDIA GPU (`h264_nvenc`) and falls back to CPU (`libx264`, `-preset fast -crf 20`) if it fails. |
+| `SUBTITLE_FONT` / `SUBTITLE_FONT_SIZE` | `Arial` / `12` (default) | Font name and size for burned-in subtitles. The font must be installed on the machine. Only letters, digits, spaces, `.`, `_` and `-` are accepted. |
 
-Opcional para el dashboard: `dashboard/.env.example` define `VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1` (también es el valor por defecto). Cópialo a `dashboard/.env` solo si necesitas otra URL.
+Optional for the dashboard: `dashboard/.env.example` defines `VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1` (also the default). Copy it to `dashboard/.env` only if you need a different URL.
 
-## 2. Infraestructura local (PostgreSQL 16 y Redis 7)
+## 2. Local infrastructure (PostgreSQL 16 and Redis 7)
 
-Los servicios corren en Docker Compose y solo escuchan en `127.0.0.1`.
+The services run in Docker Compose and listen only on `127.0.0.1`.
 
-Arranque:
+Start:
 
-```powershell
+```bash
 docker compose --env-file .env -f infrastructure/docker-compose.yml up -d
 ```
 
-Verificación de salud (ambos `clip-factory-postgres` y `clip-factory-redis` deben estar `healthy` y publicados en `127.0.0.1`):
+Health check (both `clip-factory-postgres` and `clip-factory-redis` must be `healthy` and published on `127.0.0.1`):
 
-```powershell
+```bash
 docker compose --env-file .env -f infrastructure/docker-compose.yml ps
 ```
 
-Parada **sin borrar datos**:
+Stop **without deleting data**:
 
-```powershell
+```bash
 docker compose --env-file .env -f infrastructure/docker-compose.yml down
 ```
 
-Los datos persisten en los volúmenes nombrados `clip_factory_pgdata` y `clip_factory_redisdata`. Usa `down -v` solo para borrarlos (ver *Resetear la base de desarrollo*).
+These commands are identical in Bash and PowerShell. Data persists in the named volumes `clip_factory_pgdata` and `clip_factory_redisdata`. Use `down -v` only to delete them (see *Reset the development database*).
 
 ## 3. Backend (FastAPI)
 
-Desde la raíz:
+From the repository root:
+
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"
+```
 
 ```powershell
 cd backend
-```
-
-Entorno virtual e instalación (incluye dependencias de desarrollo: pytest, httpx, ruff):
-
-```powershell
 python -m venv .venv
-```
-
-```powershell
 .\.venv\Scripts\python -m pip install -e ".[dev,cuda]"
 ```
 
-Migraciones (crean las 5 tablas desde una base vacía):
+The `dev` extra installs pytest, httpx and ruff. The `cuda` extra installs the `nvidia-cublas-cu12` and `nvidia-cudnn-cu12` wheels (NVIDIA GPU only); add it on Linux too if you want GPU transcription: `.venv/bin/python -m pip install -e ".[dev,cuda]"`.
+
+Migrations (create all tables from an empty database):
+
+```bash
+.venv/bin/alembic upgrade head
+```
 
 ```powershell
 .\.venv\Scripts\alembic upgrade head
 ```
 
-Datos semilla demo. Es **idempotente**: crea 3 canales, 2 acuerdos de derechos (uno verificado y vigente, uno vencido), 3 fuentes y 3 trabajos con `is_demo=True` y prefijo `[DEMO]`; repetirlo no duplica nada.
+Demo seed data. It is **idempotent**: it creates 3 channels, 2 rights agreements (one verified and current, one expired), 3 sources and 3 jobs with `is_demo=True` and the `[DEMO]` prefix; running it again duplicates nothing.
+
+```bash
+.venv/bin/python -m app.seed
+```
 
 ```powershell
 .\.venv\Scripts\python -m app.seed
 ```
 
-Arranque de la API:
+Start the API:
+
+```bash
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
 
 ```powershell
 .\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Documentación interactiva: <http://127.0.0.1:8000/docs> · Salud: <http://127.0.0.1:8000/api/v1/health>. Detén la API con `Ctrl+C`.
+Interactive docs: <http://127.0.0.1:8000/docs>. Health: <http://127.0.0.1:8000/api/v1/health>. Stop the API with `Ctrl+C`.
 
-### Worker ARQ (solo con `JOB_DISPATCHER_MODE=arq`)
+### ARQ worker (only with `JOB_DISPATCHER_MODE=arq`)
 
-El worker ejecuta los trabajos encolados en Redis. Arráncalo en **otra terminal**, desde `backend/` y con Docker (Redis) en marcha:
+The worker runs the jobs queued in Redis. Start it in **another terminal**, from `backend/`, with Docker (Redis) running:
+
+```bash
+.venv/bin/arq app.worker.WorkerSettings
+```
 
 ```powershell
 .\.venv\Scripts\arq.exe app.worker.WorkerSettings
 ```
 
-Debe mostrar `Starting worker for 3 functions: run_demo_simulation, run_transcribe_job, run_clip_render_job`. Detenlo con `Ctrl+C`.
+It should print `Starting worker for 3 functions: run_demo_simulation, run_transcribe_job, run_clip_render_job`. Stop it with `Ctrl+C`.
 
-- Si no hay worker, los trabajos simulados quedan en `analyzing`; los trabajos encolados se conservan en Redis y se procesan en cuanto el worker arranca.
-- Configuración: `max_jobs=2`, `job_timeout=1800` s, `max_tries=2`. Solo se conecta a Redis en `127.0.0.1`.
-- Para probar: crea un trabajo con una fuente con permiso vigente y pulsa **Simular** en `/jobs`; debe pasar por `analyzing` (10 → 25 → 60 %) hasta `candidate` (100 %).
-- Los handlers `run_transcribe_job` y `run_clip_render_job` son reales (ver *FFmpeg y transcripción local con Whisper* y *Render de clips 9:16*). Necesitan FFmpeg instalado; el de transcripción, además, el modelo de Whisper.
+- Without a worker, simulated jobs stay in `analyzing`; queued jobs are kept in Redis and processed as soon as the worker starts.
+- Settings: `max_jobs=2`, `job_timeout=1800` s, `max_tries=2`. It only connects to Redis on `127.0.0.1`.
+- To try it: create a job with a source that has current rights and press **Simulate** in `/jobs`; it should go through `analyzing` (10, 25, 60 %) to `candidate` (100 %).
+- `run_transcribe_job` and `run_clip_render_job` are real handlers (see the next two sections). They need FFmpeg; transcription also needs the Whisper model.
 
-### FFmpeg y transcripción local con Whisper
+### FFmpeg and local Whisper transcription
 
-La transcripción extrae el audio con **FFmpeg** y transcribe con **faster-whisper**, todo en tu equipo.
+Transcription extracts audio with **FFmpeg** and transcribes with **faster-whisper**, all on your machine.
 
-**1. Instalar FFmpeg** (una vez; sin permisos de administrador):
+**1. Install FFmpeg** (once):
+
+```bash
+# macOS
+brew install ffmpeg
+# Debian / Ubuntu
+sudo apt install ffmpeg
+```
 
 ```powershell
 winget install --id Gyan.FFmpeg -e --scope user
 ```
 
-Abre una terminal **nueva** (el `PATH` se actualiza al abrirla) y comprueba:
+Open a **new** terminal (`PATH` is refreshed when it opens) and check:
 
-```powershell
+```bash
 ffmpeg -version
-```
-
-```powershell
 ffprobe -version
 ```
 
-Si prefieres no tocar el `PATH`, pon la ruta completa en `FFMPEG_BIN` y `FFPROBE_BIN` del `.env`. En `/settings` (y en `/api/v1/health`, campo informativo `tools`) verás si se detectan.
+If you prefer not to touch `PATH`, set the full path in `FFMPEG_BIN` and `FFPROBE_BIN` in `.env`. `/settings` in the dashboard (and the informational `tools` field of `/api/v1/health`) shows whether they are detected.
 
-**2. GPU NVIDIA (opcional).** El extra `cuda` (`pip install -e ".[dev,cuda]"`, ya incluido arriba) instala `nvidia-cublas-cu12` y `nvidia-cudnn-cu12`, que traen las DLL de CUDA como paquetes de Python: **no hace falta instalar el CUDA Toolkit**, solo el controlador de NVIDIA. En Windows, el backend registra esas carpetas automáticamente antes de cargar el modelo. Con `WHISPER_DEVICE=auto`, si no hay GPU o CUDA falla, usa CPU (`int8`) sin errores.
+**2. NVIDIA GPU (optional).** The `cuda` extra installs the CUDA libraries as Python packages: you do **not** need the CUDA Toolkit, only the NVIDIA driver. On Windows the backend registers those folders automatically before loading the model. With `WHISPER_DEVICE=auto`, if there is no GPU or CUDA fails, it uses CPU (`int8`) without errors.
 
-**3. Primera ejecución.** El modelo se descarga una vez (`tiny` ≈ 75 MB, `small` ≈ 480 MB) a `%USERPROFILE%\.cache\huggingface`. Hace falta conexión a internet solo esa vez.
+**3. First run.** The model is downloaded once (`tiny` is about 75 MB, `small` about 480 MB) into the Hugging Face cache (`~/.cache/huggingface`, on Windows `%USERPROFILE%\.cache\huggingface`). An internet connection is needed only that once.
 
-**4. Usarlo.** La fuente debe tener `file_path` (relativo a `storage/`, p. ej. `incoming/entrevista.mp4`) y un archivo existente, y un `Rights` verificado y vigente. Con la API, el worker y Redis en marcha:
+**4. Use it.** The source needs a `file_path` (relative to `storage/`, for example `incoming/interview.mp4`) pointing to an existing file, and verified, current `Rights`. With the API, the worker and Redis running:
 
-```powershell
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/sources/<SOURCE_ID>/transcribe -ContentType 'application/json' -Body '{"language":"es"}'
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/sources/<SOURCE_ID>/transcribe \
+  -H 'Content-Type: application/json' -d '{"language":"en"}'
 ```
 
-Sustituye `<SOURCE_ID>`. El cuerpo es opcional (`channel_id`, `language`, `priority`). Responde `202` con el trabajo; el worker lo lleva por `analyzing` (10 → 30 → 75 %) hasta `candidate` (100 %) y guarda el `Transcript` (`GET /api/v1/transcripts?source_id=...`). Con `channel_id` también se valida que la plataforma del canal esté permitida. El audio temporal (`storage/processing/<job_id>.wav`) se borra siempre. Errores: `422` si falta `file_path` o el archivo; `409` si no hay permiso válido o la plataforma no está permitida.
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/sources/<SOURCE_ID>/transcribe -ContentType 'application/json' -Body '{"language":"en"}'
+```
 
-### Render de clips 9:16 (FFmpeg + NVENC)
+Replace `<SOURCE_ID>`. The body is optional (`channel_id`, `language`, `priority`). It answers `202` with the job; the worker moves it through `analyzing` (10, 30, 75 %) to `candidate` (100 %) and stores the `Transcript` (`GET /api/v1/transcripts?source_id=...`). With `channel_id`, it also checks that the channel's platform is allowed. The temporary audio (`storage/processing/<job_id>.wav`) is always deleted. Errors: `422` if `file_path` or the file is missing; `409` if there are no valid rights or the platform is not allowed.
 
-Convierte un tramo de una fuente en un MP4 vertical de **1080×1920**, con audio normalizado (`loudnorm`, AAC 192 kbit/s a 48 kHz) y subtítulos quemados si el clip tiene transcripción. Requiere FFmpeg (sección anterior), la API, el worker y Redis en marcha.
+### 9:16 clip render (FFmpeg + NVENC)
 
-1. La fuente necesita `file_path` (relativo a `storage/`) con un archivo existente y un `Rights` verificado y vigente.
-2. Crea un clip candidato (vista **Clips** del dashboard, o `POST /api/v1/clips`) con `source_id`, `start_sec`, `end_sec` y, opcionalmente, `channel_id` y `transcript_id`. Con `transcript_id`, los segmentos que caen dentro del rango se convierten en un `.srt` relativo al inicio del clip; sin transcripción o sin segmentos en el rango, el clip se renderiza sin subtítulos.
-3. Renderiza desde el dashboard (**Renderizar**) o con la API:
+Turns a range of a source into a vertical **1080x1920** MP4 with normalized audio (`loudnorm`, AAC 192 kbit/s at 48 kHz) and burned-in subtitles if the clip has a transcript. Requires FFmpeg, the API, the worker and Redis.
+
+1. The source needs a `file_path` (relative to `storage/`) pointing to an existing file, and verified, current `Rights`.
+2. Create a candidate clip (the dashboard **Clips** view, or `POST /api/v1/clips`) with `source_id`, `start_sec`, `end_sec` and, optionally, `channel_id` and `transcript_id`. With `transcript_id`, the segments inside the range become an `.srt` relative to the clip start; with no transcript or no segments in range, the clip renders without subtitles.
+3. Render from the dashboard (**Render**) or the API:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/clips/<CLIP_ID>/render
+```
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/clips/<CLIP_ID>/render
 ```
 
-Responde `202` con el trabajo (`clip_render`). El worker lo lleva por `editing` (10 → 30 → 80 %) hasta `review` (100 %) y deja en `storage/completed/<clip_id>.mp4` (y `<clip_id>.srt`). El render se hace primero en `storage/processing/<job_id>.mp4` y se mueve al terminar; el temporal se borra siempre.
+It answers `202` with the job (`clip_render`). The worker moves it through `editing` (10, 30, 80 %) to `review` (100 %) and leaves `storage/completed/<clip_id>.mp4` (and `<clip_id>.srt`). The render is first written to `storage/processing/<job_id>.mp4` and moved when done; the temporary file is always deleted.
 
-- **Revisión humana obligatoria:** el clip y el trabajo terminan siempre en `review`, nunca en `approved` ni `published`. Aprobar (`PATCH /api/v1/clips/<CLIP_ID>` con `{"status":"approved"}`, o el botón **Aprobar** de la vista previa) exige permiso verificado y vigente y que la plataforma del canal esté permitida (`409` si no). La publicación sigue deshabilitada.
-- **Errores:** `422` si falta `file_path` o el archivo; `409` si no hay permiso válido, la plataforma no está permitida o el clip ya se está renderizando (o está aprobado). Si el render falla, el trabajo y el clip quedan en `error` con el motivo, y se puede reintentar.
-- **Vista previa:** `GET /api/v1/clips/<CLIP_ID>/media` sirve el MP4 (con soporte de `Range`) y responde `404` si el clip aún no tiene video.
-- **Codificador:** con `FFMPEG_VIDEO_ENCODER=auto` se usa NVENC y se cae a `libx264` si falla; el codificador usado queda en `output_payload.encoder_used` del trabajo.
+- **Mandatory human review:** the clip and the job always end in `review`, never `approved` or `published`. Approving (`PATCH /api/v1/clips/<CLIP_ID>` with `{"status":"approved"}`, or the **Approve** button in the preview) requires verified, current rights and an allowed channel platform (`409` otherwise). Publishing stays disabled.
+- **Errors:** `422` if `file_path` or the file is missing; `409` if there are no valid rights, the platform is not allowed, or the clip is already rendering (or approved). If the render fails, the job and the clip end in `error` with the reason, and can be retried.
+- **Preview:** `GET /api/v1/clips/<CLIP_ID>/media` serves the MP4 (with `Range` support) and answers `404` if the clip has no video yet.
+- **Encoder:** with `FFMPEG_VIDEO_ENCODER=auto`, NVENC is used and `libx264` is the fallback; the encoder used is stored in the job's `output_payload.encoder_used`.
 
-### Pruebas y calidad del backend
+### Backend tests and quality
 
-Requieren PostgreSQL y Redis en marcha y la migración aplicada. Cada prueba corre en una transacción que se revierte, por lo que no ensucian la base de desarrollo.
+They need PostgreSQL and Redis running and the migrations applied. Each test runs in a transaction that is rolled back, so the development database stays clean.
+
+```bash
+.venv/bin/python -m pytest
+.venv/bin/ruff check .
+```
 
 ```powershell
 .\.venv\Scripts\python -m pytest
-```
-
-```powershell
 .\.venv\Scripts\ruff check .
 ```
 
-### Reglas de la Fase 1
+If PostgreSQL is unreachable, the test run stops after a few seconds with a clear message instead of hanging.
 
-- La publicación real está deshabilitada: pasar un trabajo a `published` devuelve `409 Conflict`.
-- Un trabajo ligado a una fuente sin `Rights` verificado y vigente no puede pasar a `analyzing`, `editing`, `approved` ni `scheduled`: `409 Conflict` y un `warning` en `system_logs`.
+### Business rules
+
+- Real publishing is disabled: moving a job to `published` returns `409 Conflict`.
+- A job linked to a source without verified, current `Rights` cannot move to `analyzing`, `editing`, `approved` or `scheduled`: `409 Conflict` and a `warning` in `system_logs`.
 
 ## 4. Dashboard (React + TypeScript + Vite + Tailwind CSS)
 
-Desde la raíz:
+From the repository root:
 
-```powershell
+```bash
 cd dashboard
-```
-
-```powershell
 npm install
-```
-
-Arranque en desarrollo (la API debe estar en marcha para ver datos):
-
-```powershell
 npm run dev
 ```
 
-Abre <http://127.0.0.1:5173>. Vite escucha únicamente en `127.0.0.1:5173` con `strictPort`: si el puerto está ocupado, falla en vez de moverse a otro, porque el CORS del backend solo permite `5173`. Detén con `Ctrl+C`.
+The commands are the same in PowerShell. The API must be running to see data. Open <http://127.0.0.1:5173>. Vite listens only on `127.0.0.1:5173` with `strictPort`: if the port is busy it fails instead of moving, because the backend CORS only allows `5173`. Stop with `Ctrl+C`.
 
-Verificación de tipos y build de producción:
+Type-check and production build:
 
-```powershell
+```bash
 npx tsc --noEmit
-```
-
-```powershell
 npm run build
 ```
 
-| Ruta | Vista |
+| Route | View |
 | --- | --- |
-| `/` | Overview: KPIs, servicios y últimos logs |
-| `/channels` | Canales: búsqueda, filtros, crear/editar/archivar |
-| `/sources` | Fuentes y Autorizaciones (Rights) |
-| `/clips` | Clips: crear candidatos, renderizar, vista previa 9:16 y aprobar/rechazar |
-| `/jobs` | Trabajos: detalle, simular y cambios de estado |
-| `/settings` | Configuración pública e integraciones futuras |
-| `/status` | Salud en vivo y `system_logs` |
+| `/` | Overview: KPIs, services and latest logs |
+| `/channels` | Channels: search, filters, create/edit/archive |
+| `/sources` | Sources and authorizations (Rights) |
+| `/clips` | Clips: create candidates, render, 9:16 preview, approve/reject |
+| `/jobs` | Jobs: detail, simulate and status changes |
+| `/settings` | Public configuration, media engine and integration status |
+| `/status` | Live health and `system_logs` |
 
-## 5. Flujo diario (cuatro terminales con `arq`; tres con `background`)
+## 5. Daily workflow (four terminals with `arq`; three with `background`)
+
+```bash
+docker compose --env-file .env -f infrastructure/docker-compose.yml up -d
+cd backend && .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+cd backend && .venv/bin/arq app.worker.WorkerSettings
+cd dashboard && npm run dev
+```
 
 ```powershell
 docker compose --env-file .env -f infrastructure/docker-compose.yml up -d
-```
-
-```powershell
 cd backend; .\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-```powershell
 cd backend; .\.venv\Scripts\arq.exe app.worker.WorkerSettings
-```
-
-```powershell
 cd dashboard; npm run dev
 ```
 
-## Conectar CLIP FACTORY con Claude Desktop (MCP)
+Run the last three lines each in their own terminal.
 
-El servidor MCP local (`app/mcp_server.py`) permite que Claude Desktop consulte CLIP FACTORY y proponga clips. Usa el transporte `stdio`: **Claude Desktop lo lanza como proceso hijo y no abre ningún puerto**. Esta guía no modifica tu configuración de Claude Desktop: tú copias el bloque.
+## Connect Claude Desktop or Claude Code (MCP)
 
-### Requisitos
+The local MCP server (`app/mcp_server.py`) lets an AI client inspect CLIP FACTORY and propose clips. It uses the `stdio` transport: **the client launches it as a child process and it opens no port**. This guide does not modify your client configuration: you copy the block yourself.
 
-- Docker en marcha (PostgreSQL y Redis) y el `.env` creado (secciones 1 y 2).
-- El backend instalado con `pip install -e ".[dev,cuda]"` (sección 3). Incluye el SDK `mcp` y deja el paquete `app` importable desde cualquier carpeta, por lo que no hace falta `cwd`.
-- `JOB_DISPATCHER_MODE=arq` y el **worker ARQ** en marcha para que `enqueue_transcription` y `enqueue_clip_render` avancen. Con `background` esas dos herramientas se rechazan.
-- Las migraciones aplicadas (`alembic upgrade head`).
+### Requirements
 
-### Bloque JSON
+- Docker running (PostgreSQL and Redis) and `.env` created (sections 1 and 2).
+- The backend installed with `pip install -e ".[dev]"` (section 3). It includes the `mcp` SDK and makes the `app` package importable from any folder, so no `cwd` is needed.
+- `JOB_DISPATCHER_MODE=arq` and the **ARQ worker** running so `enqueue_transcription` and `enqueue_clip_render` make progress. With `background`, those two tools are rejected.
+- Migrations applied (`alembic upgrade head`).
 
-Abre el archivo de configuración de Claude Desktop (*Ajustes → Desarrollador → Editar configuración*, o directamente `%APPDATA%\Claude\claude_desktop_config.json`) y añade `clip-factory` dentro de `mcpServers`. Sustituye `<RUTA_AL_PROYECTO>` por la carpeta del repositorio, con las barras invertidas **dobles** que exige JSON:
+### Configuration file location
+
+| OS | Claude Desktop config file |
+| --- | --- |
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Linux | `~/.config/Claude/claude_desktop_config.json` (Claude Desktop has no official Linux build; use Claude Code or the client of your choice) |
+
+In Claude Desktop you can also open it from *Settings → Developer → Edit Config*. For Claude Code, put the same `mcpServers` block in a `.mcp.json` file at the project root, or register the server with `claude mcp add`.
+
+### JSON block
+
+Add `clip-factory` inside `mcpServers`. Replace the path with the absolute path of your repository.
+
+macOS / Linux:
 
 ```json
 {
   "mcpServers": {
     "clip-factory": {
-      "command": "<RUTA_AL_PROYECTO>\\backend\\.venv\\Scripts\\python.exe",
+      "command": "/path/to/clip-factory/backend/.venv/bin/python",
       "args": ["-m", "app.mcp_server"]
     }
   }
 }
 ```
 
-Ejemplo con la ruta `C:\Users\<your-user>\Projects\CLIP-FACTORY`:
+Windows (JSON requires **doubled** backslashes):
 
 ```json
 {
   "mcpServers": {
     "clip-factory": {
-      "command": "C:\\Users\\<your-user>\\Projects\\CLIP-FACTORY\\backend\\.venv\\Scripts\\python.exe",
+      "command": "C:\\path\\to\\clip-factory\\backend\\.venv\\Scripts\\python.exe",
       "args": ["-m", "app.mcp_server"]
     }
   }
 }
 ```
 
-Si el archivo ya tiene otros servidores, añade solo la entrada `"clip-factory": { ... }` dentro de `mcpServers`, sin borrar las demás. Para obtener la ruta exacta del intérprete, desde la raíz del repositorio:
+If the file already has other servers, add only the `"clip-factory": { ... }` entry inside `mcpServers` and keep the rest. To get the exact interpreter path, from the repository root:
+
+```bash
+realpath backend/.venv/bin/python
+```
 
 ```powershell
 (Resolve-Path .\backend\.venv\Scripts\python.exe).Path
 ```
 
-Cierra Claude Desktop **por completo** (también desde la bandeja del sistema) y vuelve a abrirlo. Debería aparecer el servidor `clip-factory` con sus 11 herramientas. Para probarlo, pídele: «Usa `get_system_overview` y dime cómo está el sistema».
+Quit Claude Desktop **completely** (also from the system tray) and reopen it. The `clip-factory` server should appear with its 11 tools. To test it, ask: "Use `get_system_overview` and tell me how the system is doing."
 
-### Herramientas disponibles
+### Available tools
 
-| Herramienta | Tipo | Qué hace |
+| Tool | Type | What it does |
 | --- | --- | --- |
-| `get_system_overview` | lectura | Salud, canales, fuentes, trabajos, clips y últimos logs |
-| `list_channels(status, platform)` | lectura | Canales, con filtros opcionales |
-| `list_sources(status)` | lectura | Fuentes con su estado efectivo de autorización (Rights) |
-| `list_transcripts(source_id)` | lectura | Resumen de transcripciones (sin el texto completo) |
-| `get_transcript(transcript_id)` | lectura | Texto completo y segmentos `{start, end, text}` para que Claude detecte momentos |
-| `list_clips(status, source_id, channel_id)` | lectura | Clips, con filtros opcionales |
-| `list_jobs(status)` | lectura | Trabajos de procesamiento |
-| `list_recent_logs(limit, level)` | lectura | Últimos registros de auditoría (máx. 100) |
-| `propose_clip_candidate(...)` | escritura | Crea un clip **siempre en `candidate`**; valida tiempos y la relación con la transcripción |
-| `enqueue_transcription(source_id, channel_id, language)` | escritura | Encola la transcripción local (mismo guardián de derechos que la API) |
-| `enqueue_clip_render(clip_id)` | escritura | Encola el render 9:16; el clip termina siempre en `review` |
+| `get_system_overview` | read | Health, channels, sources, jobs, clips and latest logs |
+| `list_channels(status, platform)` | read | Channels, with optional filters |
+| `list_sources(status)` | read | Sources with their effective authorization (Rights) |
+| `list_transcripts(source_id)` | read | Transcript summaries (without the full text) |
+| `get_transcript(transcript_id)` | read | Full text and `{start, end, text}` segments so the agent can spot moments |
+| `list_clips(status, source_id, channel_id)` | read | Clips, with optional filters |
+| `list_jobs(status)` | read | Processing jobs |
+| `list_recent_logs(limit, level)` | read | Latest audit log entries (max 100) |
+| `propose_clip_candidate(...)` | write | Creates a clip that is **always `candidate`**; validates timing and the link to the transcript |
+| `enqueue_transcription(source_id, channel_id, language)` | write | Enqueues local transcription (same rights guard as the API) |
+| `enqueue_clip_render(clip_id)` | write | Enqueues the 9:16 render; the clip always ends in `review` |
 
-### Límites de seguridad (no configurables)
+### Safety limits (not configurable)
 
-El servidor MCP **no ofrece** herramientas para aprobar clips, publicar, crear/editar/revocar `Rights`, borrar registros ni leer o escribir archivos arbitrarios. Aprobar y gestionar derechos son decisiones humanas, en el Dashboard. Además:
+The MCP server **offers no tool** to approve clips, publish, create/edit/revoke `Rights`, delete records, or read or write arbitrary files. Approving and managing rights are human decisions, made in the dashboard. In addition:
 
-- Cada operación pasa por `backend/app/services/` (mismas validaciones y mismo guardián de derechos y plataforma que la API): si faltan derechos o la plataforma no está permitida, la herramienta devuelve un error claro y **no encola nada**.
-- Las escrituras y los bloqueos se registran en `system_logs` con `component="mcp"` (eventos `mcp.clip_proposed`, `mcp.transcription_enqueued`, `mcp.clip_render_enqueued`, `mcp.*_blocked` y `mcp.*_failed`). Las lecturas no se auditan. Consúltalos en el dashboard (`/status`, filtro de componente `mcp`) o en `http://127.0.0.1:8000/api/v1/logs?component=mcp`.
-- Las respuestas solo contienen datos no sensibles: rutas relativas a `storage/`, sin contraseñas ni rutas del sistema.
+- Every operation goes through `backend/app/services/` (same validations and same rights and platform guard as the API): if rights are missing or the platform is not allowed, the tool returns a clear error and **enqueues nothing**.
+- Writes and blocks are recorded in `system_logs` with `component="mcp"` (events `mcp.clip_proposed`, `mcp.transcription_enqueued`, `mcp.clip_render_enqueued`, `mcp.*_blocked` and `mcp.*_failed`). Reads are not audited. Look at them in the dashboard (`/status`, component filter `mcp`) or at `http://127.0.0.1:8000/api/v1/logs?component=mcp`.
+- Responses contain only non-sensitive data: paths relative to `storage/`, no passwords or system paths.
 
-### Solución de problemas del MCP
+### MCP troubleshooting
 
-- **Claude Desktop muestra el servidor como desconectado:** revisa el log `%APPDATA%\Claude\logs\mcp-server-clip-factory.log`. Lo habitual es una ruta mal escrita en `command` (barras sin duplicar) o un `.env` ausente.
-- **Las herramientas devuelven errores de conexión:** Docker (PostgreSQL y Redis) no está en marcha, o faltan las migraciones.
-- **`enqueue_*` dice que requiere `JOB_DISPATCHER_MODE=arq`:** cámbialo en `.env` y reinicia Claude Desktop (el servidor lee la configuración al arrancar).
-- **Un trabajo encolado no avanza:** el worker ARQ no está en marcha (sección 3).
-- **Probar el servidor a mano:** `.\.venv\Scripts\python -m app.mcp_server` (desde `backend/`) arranca y queda esperando mensajes por la entrada estándar; solo escribe en `stderr`. Salir con `Ctrl+C`.
+- **The client shows the server as disconnected:** check the client log (Claude Desktop: `%APPDATA%\Claude\logs\mcp-server-clip-factory.log` on Windows, `~/Library/Logs/Claude/mcp-server-clip-factory.log` on macOS). The usual causes are a wrong `command` path (undoubled backslashes on Windows) or a missing `.env`.
+- **Tools return connection errors:** Docker (PostgreSQL and Redis) is not running, or the migrations are missing.
+- **`enqueue_*` says it requires `JOB_DISPATCHER_MODE=arq`:** change it in `.env` and restart the client (the server reads its configuration at startup).
+- **A queued job does not advance:** the ARQ worker is not running (section 3).
+- **Test the server by hand:** from `backend/`, run `.venv/bin/python -m app.mcp_server` (Windows: `.\.venv\Scripts\python -m app.mcp_server`). It starts and waits for messages on standard input; it writes only to `stderr`. Quit with `Ctrl+C`.
 
-## Resetear la base de desarrollo desde cero
+## Reset the development database
 
-Borra **todos los datos** de PostgreSQL y Redis (los volúmenes) y deja el sistema como recién instalado, con los datos demo. Desde la raíz:
+This deletes **all data** in PostgreSQL and Redis (the volumes) and leaves the system as freshly installed, with the demo data. From the repository root:
 
-```powershell
+```bash
 docker compose --env-file .env -f infrastructure/docker-compose.yml down -v
-```
-
-```powershell
 docker compose --env-file .env -f infrastructure/docker-compose.yml up -d
 ```
 
-Espera a que ambos servicios estén `healthy` (`ps`) y entonces, desde `backend/`:
+Wait until both services are `healthy` (`ps`), then, from `backend/`:
+
+```bash
+.venv/bin/alembic upgrade head
+.venv/bin/python -m app.seed
+```
 
 ```powershell
 .\.venv\Scripts\alembic upgrade head
-```
-
-```powershell
 .\.venv\Scripts\python -m app.seed
 ```
 
-## Solución de problemas comunes en Windows 11
+## Troubleshooting
 
-### Docker Desktop apagado o WSL2 sin iniciar
+### Docker is not running (or WSL2 on Windows)
 
-Síntoma: `docker compose` falla con un error como `failed to connect to the docker API` o `The system cannot find the file specified (dockerDesktopLinuxEngine)`.
+Symptom: `docker compose` fails with `failed to connect to the docker API` or `The system cannot find the file specified (dockerDesktopLinuxEngine)`.
 
-1. Abre **Docker Desktop** y espera a que indique *Engine running*.
-2. Comprueba que el motor responde:
+1. Open **Docker Desktop** (Linux: `sudo systemctl start docker`) and wait for *Engine running*.
+2. Check that the engine responds:
 
-```powershell
+```bash
 docker info
 ```
 
-3. Si WSL2 no arranca, actualízalo y reinícialo, y vuelve a abrir Docker Desktop:
+3. On Windows, if WSL2 does not start, update and restart it, then reopen Docker Desktop:
 
 ```powershell
 wsl --update
-```
-
-```powershell
 wsl --shutdown
 ```
 
-Si `wsl --status` indica que WSL2 no está habilitado, actívalo desde *Activar o desactivar las características de Windows* (Plataforma de máquina virtual y Subsistema de Windows para Linux) y reinicia el equipo.
+If `wsl --status` says WSL2 is not enabled, turn on *Virtual Machine Platform* and *Windows Subsystem for Linux* in *Turn Windows features on or off* and reboot.
 
-### `python` abre la Microsoft Store o no se encuentra
+### `python` opens the Microsoft Store or is not found (Windows)
 
-Windows trae alias que redirigen `python` a la Store. Desactívalos en *Configuración → Aplicaciones → Configuración avanzada de aplicaciones → Alias de ejecución de aplicaciones* (apaga `python.exe` y `python3.exe`), o usa el lanzador `py` con la versión explícita:
+Windows ships aliases that redirect `python` to the Store. Disable them in *Settings → Apps → Advanced app settings → App execution aliases* (turn off `python.exe` and `python3.exe`), or use the `py` launcher with an explicit version:
 
 ```powershell
 py -3.12 -m venv .venv
 ```
 
-Comprueba con `python --version` (debe ser 3.12 o superior). El resto de comandos de esta guía usan `.\.venv\Scripts\python` directamente, así que **no** necesitas activar el entorno virtual ni cambiar la política de ejecución de PowerShell.
+Check with `python --version` (must be 3.12 or newer). The commands in this guide call `.\.venv\Scripts\python` directly, so you do **not** need to activate the virtual environment or change the PowerShell execution policy.
 
-### Puerto 5173 u 8000 ocupado
+### Port 5173 or 8000 already in use
 
-Vite (`5173`) usa `strictPort` y fallará con `Port 5173 is already in use` en lugar de cambiar de puerto; uvicorn muestra un error de `bind` en `8000`. Identifica el proceso y ciérralo:
+Vite (`5173`) uses `strictPort` and fails with `Port 5173 is already in use` instead of switching; uvicorn shows a `bind` error on `8000`. Find the process and close it:
+
+```bash
+lsof -i :5173
+kill <PID>
+```
 
 ```powershell
 netstat -ano | findstr :5173
-```
-
-```powershell
 Stop-Process -Id <PID>
 ```
 
-Sustituye `<PID>` por el número de la última columna. Repite con `:8000` si hace falta. **No cambies el puerto del dashboard**: el CORS del backend solo admite `http://127.0.0.1:5173` y `http://localhost:5173` (se configura en `CORS_ORIGINS` del `.env`).
+Replace `<PID>` with the process id. Repeat with `:8000` if needed. **Do not change the dashboard port**: the backend CORS only allows `http://127.0.0.1:5173` and `http://localhost:5173` (set in `CORS_ORIGINS` in `.env`).
 
-Si el conflicto es con `5432` (PostgreSQL) o `6379` (Redis) de otra instalación local, cambia `POSTGRES_PORT` o `REDIS_PORT` en `.env` y reinicia los contenedores y la API.
+If the conflict is with `5432` (PostgreSQL) or `6379` (Redis) from another local install, change `POSTGRES_PORT` or `REDIS_PORT` in `.env` and restart the containers and the API.
 
-### Contraseña de PostgreSQL rechazada
+### PostgreSQL password rejected
 
-PostgreSQL fija la contraseña al crear el volumen por primera vez. Si cambias `POSTGRES_PASSWORD` en `.env` después, la API fallará con `password authentication failed`. Restaura el valor anterior o resetea la base (sección anterior).
+PostgreSQL fixes the password when the volume is first created. If you change `POSTGRES_PASSWORD` in `.env` afterwards, the API fails with `password authentication failed`. Restore the previous value or reset the database (section above).
 
-### El trabajo se queda en `analyzing` o Simular responde `503`
+### A job stays in `analyzing`, or Simulate answers `503`
 
-- **Se queda en `analyzing`:** el modo es `arq` y el worker no está en marcha. Arráncalo (sección 3); el trabajo encolado se procesa en cuanto conecta.
-- **`503 Service Unavailable` al simular:** la API no pudo encolar porque Redis no responde (suele ser Docker apagado). El trabajo queda en `error`; arranca los contenedores y repítelo pasándolo de `error` a `received` en `/jobs`.
-- **Para ejecutar sin worker**, pon `JOB_DISPATCHER_MODE=background` en `.env` y reinicia la API.
+- **Stays in `analyzing`:** the mode is `arq` and the worker is not running. Start it (section 3); the queued job is processed as soon as it connects.
+- **`503 Service Unavailable` on simulate:** the API could not enqueue because Redis does not answer (usually Docker is stopped). The job is left in `error`; start the containers and retry by moving it from `error` to `received` in `/jobs`.
+- **To run without a worker,** set `JOB_DISPATCHER_MODE=background` in `.env` and restart the API.
 
-### La transcripción falla: FFmpeg, CUDA o modelo
+### Transcription fails: FFmpeg, CUDA or model
 
-- **`ffmpeg no está instalado o no se encuentra en el PATH`:** instálalo (sección de FFmpeg) y **reinicia el worker desde una terminal nueva**: un proceso ya abierto conserva el `PATH` antiguo. O fija `FFMPEG_BIN`/`FFPROBE_BIN` con la ruta completa.
-- **Usa CPU aunque tienes GPU:** comprueba que instalaste el extra `cuda` y que `nvidia-smi` funciona. Ejecuta la transcripción y revisa en el log del worker la línea `transcription attempt failed device=cuda`. Con `WHISPER_DEVICE=cuda` (en vez de `auto`) el error de CUDA se muestra en lugar de caer a CPU.
-- **`No se detectó voz en el audio`:** el archivo no tiene voz (o está en silencio); el trabajo queda en `error`.
-- **Descarga del modelo lenta o aviso de *symlinks*:** es normal la primera vez; el aviso de Hugging Face sobre enlaces simbólicos en Windows es inofensivo (el backend ya lo silencia).
-- **VRAM:** `large-v3` necesita más memoria de la que suele haber en GPUs de 8 GB; usa `small` o `medium`.
+- **`ffmpeg is not installed or is not on the PATH`:** install it (FFmpeg section) and **restart the worker from a new terminal**: an already-open process keeps the old `PATH`. Or set `FFMPEG_BIN`/`FFPROBE_BIN` to the full path.
+- **It uses CPU although you have a GPU:** check that you installed the `cuda` extra and that `nvidia-smi` works. Run a transcription and look in the worker log for the line `transcription attempt failed device=cuda`. With `WHISPER_DEVICE=cuda` (instead of `auto`) the CUDA error is shown instead of falling back to CPU.
+- **`No speech detected in the audio`:** the file has no speech (or is silent); the job ends in `error`.
+- **Slow model download or a *symlinks* warning:** normal the first time; the Hugging Face warning about symbolic links on Windows is harmless (the backend already silences it).
+- **VRAM:** `large-v3` needs more memory than most 8 GB GPUs have; use `small` or `medium`.
 
-### El render de un clip falla o el video no se reproduce
+### A clip render fails or the video does not play
 
-- **El clip queda en `error`:** abre el trabajo en `/jobs` y lee `error_message`. Causas típicas: FFmpeg no está en el `PATH` del worker (reinícialo desde una terminal nueva), el inicio o el fin del clip superan la duración del video, o la fuente no tiene pista de video.
-- **No usa la GPU:** con `FFMPEG_VIDEO_ENCODER=auto` cae a `libx264` si NVENC falla (por ejemplo, sin controlador NVIDIA). Revisa `encoder_used` en el trabajo. Con `h264_nvenc` explícito, el error de NVENC se muestra en lugar de caer a CPU.
-- **Los subtítulos no se ven:** el clip necesita un `transcript_id` de la misma fuente con segmentos dentro de su rango.
-- **La vista previa no carga:** comprueba que la API esté en marcha y abre `/api/v1/clips/<CLIP_ID>/media` directamente; `404` significa que el clip aún no se renderizó.
+- **The clip ends in `error`:** open the job in `/jobs` and read `error_message`. Typical causes: FFmpeg is not on the worker's `PATH` (restart it from a new terminal), the clip start or end exceeds the video duration, or the source has no video track.
+- **It does not use the GPU:** with `FFMPEG_VIDEO_ENCODER=auto` it falls back to `libx264` if NVENC fails (for example without an NVIDIA driver). Check `encoder_used` in the job. With an explicit `h264_nvenc`, the NVENC error is shown instead of falling back.
+- **Subtitles are not visible:** the clip needs a `transcript_id` from the same source with segments inside its range. Also check that `SUBTITLE_FONT` is installed.
+- **The preview does not load:** check that the API is running and open `/api/v1/clips/<CLIP_ID>/media` directly; `404` means the clip has not been rendered yet.
 
-### Mensajes `Logging error` o caracteres `?` en el worker
+### `Logging error` messages or `?` characters in the worker (Windows)
 
-ARQ escribe flechas Unicode en sus logs; con la salida redirigida a un archivo, Windows (cp1252) no puede codificarlas. `app/worker.py` ya sustituye esos caracteres por `?` para evitar el error. Si ves el aviso en una consola propia, define `$env:PYTHONUTF8 = "1"` antes de arrancar el worker.
+ARQ writes Unicode arrows in its logs; with output redirected to a file, Windows (cp1252) cannot encode them. `app/worker.py` already replaces those characters with `?` to avoid the error. If you see the warning in your own console, set `$env:PYTHONUTF8 = "1"` before starting the worker.
 
-### Avisos LF/CRLF de Git
+### Git `LF will be replaced by CRLF` warnings (Windows)
 
-`warning: in the working copy of '...', LF will be replaced by CRLF` es normal en Windows: Git convierte los saltos de línea al trabajar con archivos. No afecta al funcionamiento ni indica un error. Si prefieres no verlos, puedes activar `git config --global core.autocrlf true`.
+The repository has a `.gitattributes` that normalizes line endings to LF. If you cloned before it existed, run `git add --renormalize .` once. The warnings are harmless and do not indicate an error.
