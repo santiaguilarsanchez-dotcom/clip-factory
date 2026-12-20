@@ -26,6 +26,8 @@ def resolve_in_storage(path_str: str, root: Path | None = None) -> Path:
         raise StorageError("The file path cannot be empty")
     if _FORBIDDEN_CHARS & set(path_str):
         raise StorageError("The path contains disallowed characters")
+    # `\` is not a separator on POSIX: normalize so traversal checks behave the same everywhere.
+    path_str = path_str.replace("\\", "/")
     raw = Path(path_str)
     if not raw.is_absolute() and ":" in path_str:
         raise StorageError("The path contains disallowed characters")

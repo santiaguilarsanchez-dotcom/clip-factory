@@ -73,7 +73,15 @@ def register_cuda_dll_dirs() -> list[str]:
 
 def cuda_runtime_installed() -> bool:
     """True if the nvidia-cublas/cudnn wheels are installed (does not test the GPU)."""
-    return any(importlib.util.find_spec(p) is not None for p in ("nvidia.cublas", "nvidia.cudnn"))
+    return any(_spec_exists(p) for p in ("nvidia.cublas", "nvidia.cudnn"))
+
+
+def _spec_exists(name: str) -> bool:
+    """find_spec raises ModuleNotFoundError when a parent package (e.g. `nvidia`) is missing."""
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def load_wav_samples(wav_path: Path) -> "np.ndarray":

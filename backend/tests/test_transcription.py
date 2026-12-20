@@ -684,3 +684,11 @@ def test_background_dispatcher_supports_transcribe_task():
     assert len(tasks.tasks) == 1
     with pytest.raises(ServiceUnavailableError):
         BackgroundTaskJobDispatcher().dispatch(uuid.uuid4(), tasks, "other_task")
+
+
+def test_cuda_runtime_installed_false_when_nvidia_package_missing(monkeypatch):
+    def missing(name):
+        raise ModuleNotFoundError("No module named 'nvidia'")
+
+    monkeypatch.setattr(transcription_service.importlib.util, "find_spec", missing)
+    assert transcription_service.cuda_runtime_installed() is False

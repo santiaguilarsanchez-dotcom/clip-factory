@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import uuid
@@ -563,7 +564,10 @@ def test_stdio_server_writes_nothing_to_stdout_and_logs_to_stderr():
 
 def test_stdio_handshake_lists_the_exact_tools_and_calls_a_read_tool():
     params = StdioServerParameters(
-        command=sys.executable, args=["-m", "app.mcp_server"], cwd=BACKEND_DIR
+        command=sys.executable,
+        args=["-m", "app.mcp_server"],
+        cwd=BACKEND_DIR,
+        env=dict(os.environ),
     )
 
     async def session():
