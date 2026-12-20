@@ -39,7 +39,7 @@ def _log_created(db: Session, entity_type: str, entity: Any, label: str) -> None
         LogLevel.INFO,
         "demo.seeded",
         COMPONENT,
-        f"[DEMO] {entity_type} creado: {label}",
+        f"[DEMO] {entity_type} created: {label}",
         entity_type,
         entity.id,
         {"is_demo": True},
@@ -223,7 +223,7 @@ def seed_demo(db: Session) -> dict[str, int]:
             LogLevel.INFO,
             "demo.seed_completed",
             COMPONENT,
-            "[DEMO] Seed demo ejecutado",
+            "[DEMO] Demo seed completed",
             metadata={"created": created},
         )
     db.commit()

@@ -104,7 +104,7 @@ def create_clip(db: Session, data: ClipCreate) -> Clip:
         LogLevel.INFO,
         "clip.created",
         COMPONENT,
-        "Clip creado",
+        "Clip created",
         "clip",
         clip.id,
         {"source_id": str(clip.source_id), "start_sec": clip.start_sec, "end_sec": clip.end_sec},
@@ -210,7 +210,7 @@ def update_clip(db: Session, clip_id: uuid.UUID, data: ClipUpdate) -> Clip:
         LogLevel.INFO,
         "clip.status_changed" if "status" in changed else "clip.updated",
         COMPONENT,
-        "Clip actualizado",
+        "Clip updated",
         "clip",
         clip.id,
         {
