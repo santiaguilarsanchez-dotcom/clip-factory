@@ -20,6 +20,15 @@ export function fmtDate(value: string | null | undefined): string {
   return date.toLocaleString("en", { dateStyle: "short", timeStyle: "short" });
 }
 
+/** Seconds -> MM:SS, or HH:MM:SS from one hour. */
+export function fmtTimestamp(value: number): string {
+  const total = Math.floor(value);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const hours = Math.floor(total / 3600);
+  const rest = `${pad(Math.floor(total / 60) % 60)}:${pad(total % 60)}`;
+  return hours > 0 ? `${pad(hours)}:${rest}` : rest;
+}
+
 export function fmtBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;

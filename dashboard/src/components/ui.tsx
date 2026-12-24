@@ -140,7 +140,7 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
       <span>{message}</span>
       {onRetry ? (
         <Button variant="secondary" onClick={onRetry}>
-          Reintentar
+          Retry
         </Button>
       ) : null}
     </div>
