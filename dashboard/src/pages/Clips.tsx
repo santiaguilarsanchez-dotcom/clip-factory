@@ -1,6 +1,7 @@
 import { Check, Eye, Play, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api, apiUrl, errorMessage } from "../api/client";
 import { CLIP_STATUSES } from "../api/types";
 import type {
@@ -36,10 +37,27 @@ import { CLIP_STATUS_LABEL, CLIP_STATUS_TONE, emptyToNull, fmtSeconds, useFetch 
 const RENDERABLE: ClipStatus[] = ["candidate", "review", "rejected", "error"];
 const POLL_MS = 2000;
 
+/** Router state that opens the new-clip form prefilled (used by Transcripts). */
+export interface ClipPrefill {
+  sourceId: string;
+  transcriptId: string;
+  start: number;
+  end: number;
+}
+
 export default function Clips() {
   const notify = useNotify();
   const [status, setStatus] = useState<ClipStatus | "">("");
-  const [creating, setCreating] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [prefill, setPrefill] = useState(
+    () => (location.state as { prefill?: ClipPrefill } | null)?.prefill,
+  );
+  const [creating, setCreating] = useState(prefill !== undefined);
+  // Drop the router state so a reload or "back" does not reopen the form.
+  useEffect(() => {
+    if (location.state) navigate(location.pathname, { replace: true, state: null });
+  }, [location, navigate]);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [rendering, setRendering] = useState<string | null>(null);
 
@@ -163,10 +181,15 @@ export default function Clips() {
         <ClipForm
           channels={channels.data ?? []}
           sources={sources.data ?? []}
-          onClose={() => setCreating(false)}
+          prefill={prefill}
+          onClose={() => {
+            setCreating(false);
+            setPrefill(undefined);
+          }}
           onSaved={async () => {
             notify.success("Candidate clip created.");
             setCreating(false);
+            setPrefill(undefined);
             await clips.reload();
           }}
         />
@@ -187,20 +210,22 @@ export default function Clips() {
 function ClipForm({
   channels,
   sources,
+  prefill,
   onClose,
   onSaved,
 }: {
   channels: Channel[];
   sources: Source[];
+  prefill?: ClipPrefill;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
-  const [sourceId, setSourceId] = useState("");
+  const [sourceId, setSourceId] = useState(prefill?.sourceId ?? "");
   const [channelId, setChannelId] = useState("");
-  const [transcriptId, setTranscriptId] = useState("");
+  const [transcriptId, setTranscriptId] = useState(prefill?.transcriptId ?? "");
   const [title, setTitle] = useState("");
-  const [start, setStart] = useState("0");
-  const [end, setEnd] = useState("30");
+  const [start, setStart] = useState(String(prefill?.start ?? 0));
+  const [end, setEnd] = useState(String(prefill?.end ?? 30));
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);

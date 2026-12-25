@@ -1,5 +1,6 @@
 import {
   Activity,
+  Captions,
   Clapperboard,
   Film,
   FileCheck2,
@@ -19,6 +20,7 @@ const NAV = [
   { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/channels", label: "Channels", icon: Tv, end: false },
   { to: "/sources", label: "Sources", icon: FileCheck2, end: false },
+  { to: "/transcripts", label: "Transcripts", icon: Captions, end: false },
   { to: "/clips", label: "Clips", icon: Film, end: false },
   { to: "/jobs", label: "Jobs", icon: ListChecks, end: false },
   { to: "/settings", label: "Settings", icon: SettingsIcon, end: false },
