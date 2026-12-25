@@ -43,6 +43,9 @@ class Settings(BaseSettings):
 
     # "arq": real queue on Redis (requires the worker). "background": FastAPI BackgroundTasks.
     job_dispatcher_mode: Literal["arq", "background"] = "arq"
+    # A job in analyzing/editing with no update for this long, and not held by the queue, is
+    # considered orphaned and moved to error by the worker.
+    stale_job_timeout_seconds: int = Field(1800, gt=0)
 
     # Local transcription (faster-whisper) and media tools.
     whisper_model: str = Field("small", min_length=1, max_length=200)

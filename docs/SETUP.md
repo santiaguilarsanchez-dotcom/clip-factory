@@ -42,6 +42,7 @@ Local transcription, rendering and subtitles (all optional; defaults are the `.e
 | `WHISPER_COMPUTE_TYPE` | `auto` (default), `float16`, `int8_float16`, `int8`, `float32` | `auto` uses `float16` on CUDA and `int8` on CPU. |
 | `FFMPEG_BIN` / `FFPROBE_BIN` | `ffmpeg` / `ffprobe` (default) | Name or full path of the binaries if they are not on `PATH`. |
 | `FFMPEG_VIDEO_ENCODER` | `auto` (default), `h264_nvenc`, `libx264` | Clip render encoder. `auto` uses the NVIDIA GPU (`h264_nvenc`) and falls back to CPU (`libx264`, `-preset fast -crf 20`) if it fails. |
+| `STALE_JOB_TIMEOUT_SECONDS` | `1800` (default) | On startup and every 5 minutes, the worker moves `analyzing`/`editing` jobs with no progress for this long, and no longer in the queue, to `error` (their `rendering` clips too) so they can be retried. Must be greater than 0. |
 | `SUBTITLE_FONT` / `SUBTITLE_FONT_SIZE` | `Arial` / `12` (default) | Font name and size for burned-in subtitles. The font must be installed on the machine. Only letters, digits, spaces, `.`, `_` and `-` are accepted. |
 
 Optional for the dashboard: `dashboard/.env.example` defines `VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1` (also the default). Copy it to `dashboard/.env` only if you need a different URL.

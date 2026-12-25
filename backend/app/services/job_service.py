@@ -1,6 +1,7 @@
 """Job service: CRUD, state machine, rights control and the publishing block."""
 
 import uuid
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from fastapi import BackgroundTasks
@@ -9,6 +10,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.models import (
     Channel,
+    Clip,
+    ClipStatus,
     JobStatus,
     JobType,
     LogLevel,
@@ -59,6 +62,13 @@ RIGHTS_GUARDED_STATUSES = frozenset(
     {JobStatus.ANALYZING, JobStatus.EDITING, JobStatus.APPROVED, JobStatus.SCHEDULED}
 )
 TERMINAL_STATUSES = frozenset({JobStatus.PUBLISHED, JobStatus.REJECTED, JobStatus.ERROR})
+
+# Statuses that mean "a worker is on it".
+ACTIVE_STATUSES = (JobStatus.ANALYZING, JobStatus.EDITING)
+STALE_JOB_MESSAGE = (
+    "The job was left orphaned: it stopped making progress, most likely because the worker "
+    "stopped. It can be retried."
+)
 
 
 def get_job(db: Session, job_id: uuid.UUID) -> ProcessingJob:
@@ -226,6 +236,50 @@ def transition_job(
     db.commit()
     db.refresh(job)
     return job
+
+
+def recover_stale_jobs(
+    db: Session, timeout_seconds: int, skip_ids: set[uuid.UUID] | None = None
+) -> list[uuid.UUID]:
+    """Move orphaned analyzing/editing jobs to `error`; return their ids.
+
+    `skip_ids` are jobs the queue still holds: they are waiting or will be retried.
+    """
+    stale = (
+        ProcessingJob.status.in_(ACTIVE_STATUSES),
+        ProcessingJob.updated_at < utcnow() - timedelta(seconds=timeout_seconds),
+    )
+    candidates = db.scalars(select(ProcessingJob.id).where(*stale)).all()
+    recovered = []
+    for job_id in set(candidates) - (skip_ids or set()):
+        # Re-check under a row lock: another sweep or a late worker may have touched it.
+        job = db.scalars(
+            select(ProcessingJob)
+            .where(ProcessingJob.id == job_id, *stale)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        ).first()
+        if job is None:
+            continue
+        # A clip left in `rendering` cannot be rendered again, so release it too.
+        for clip in db.scalars(
+            select(Clip).where(Clip.job_id == job_id, Clip.status == ClipStatus.RENDERING)
+        ):
+            clip.status = ClipStatus.ERROR
+        record_log(
+            db,
+            LogLevel.WARNING,
+            "job.stale_recovered",
+            "worker",
+            STALE_JOB_MESSAGE,
+            "processing_job",
+            job_id,
+            {"from_status": job.status.value, "timeout_seconds": timeout_seconds},
+        )
+        # Commits the clip, the log and the job together.
+        transition_job(db, job_id, JobStatus.ERROR, error_message=STALE_JOB_MESSAGE)
+        recovered.append(job_id)
+    return recovered
 
 
 def set_progress(db: Session, job_id: uuid.UUID, progress: int) -> ProcessingJob:
