@@ -38,6 +38,12 @@ EXPECTED_SRT = (
 )
 
 
+@pytest.fixture(autouse=True)
+def srt_mode(monkeypatch):
+    """This module is the SRT backwards-compatibility suite; ASS lives in test_ass_subtitles."""
+    monkeypatch.setattr(get_settings(), "subtitle_format", "srt")
+
+
 # --- generate_clip_srt ---------------------------------------------------------------------
 def test_srt_shifts_and_trims_timestamps_to_the_clip_window():
     assert generate_clip_srt(SEGMENTS, 0.5, 4.0) == EXPECTED_SRT
@@ -227,7 +233,7 @@ def render(media_file, **over):
         "source_file_path": media_file(),
         "start_sec": 0.5,
         "end_sec": 4.0,
-        "srt_text": EXPECTED_SRT,
+        "subtitle_text": EXPECTED_SRT,
     }
     params.update(over)
     return params, render_clip_video(**params)
@@ -306,7 +312,7 @@ def test_render_failure_cleans_temp_and_subtitles(ffmpeg_sim, media_file):
 
 def test_render_without_subtitles_or_audio(ffmpeg_sim, media_file, cleanup):
     ffmpeg_sim.source_info = {"duration_seconds": 5.0, "has_audio": False, "has_video": True}
-    params, result = render(media_file, srt_text=None, encoder="libx264")
+    params, result = render(media_file, subtitle_text=None, encoder="libx264")
     cleanup.append(ffmpeg_sim.root / result["output_rel_path"])
     args = ffmpeg_sim.calls[0][0]
     assert "subtitles" not in args[args.index("-vf") + 1] and "-an" in args
@@ -358,14 +364,16 @@ def fake_render(monkeypatch, cleanup):
     """Replace the real render: record arguments and leave an MP4 in storage/completed."""
     state = SimpleNamespace(calls=[], error=None)
 
-    def fake(clip_id, job_id, source_file_path, start_sec, end_sec, srt_text=None, encoder=None):
+    def fake(
+        clip_id, job_id, source_file_path, start_sec, end_sec, subtitle_text=None, encoder=None
+    ):
         state.calls.append(
             {
                 "clip_id": clip_id,
                 "source": source_file_path,
                 "start": start_sec,
                 "end": end_sec,
-                "srt": srt_text,
+                "srt": subtitle_text,
             }
         )
         if state.error:
@@ -375,9 +383,9 @@ def fake_render(monkeypatch, cleanup):
         output.write_bytes(b"FAKE-MP4-BYTES-0123456789")
         cleanup.append(output)
         srt_rel = None
-        if srt_text:
-            srt_rel = f"completed/{clip_id}.srt"
-            (root / srt_rel).write_text(srt_text, encoding="utf-8")
+        if subtitle_text:
+            srt_rel = f"completed/{clip_id}.{get_settings().subtitle_format}"
+            (root / srt_rel).write_text(subtitle_text, encoding="utf-8")
             cleanup.append(root / srt_rel)
         return {
             "output_rel_path": f"completed/{clip_id}.mp4",
@@ -695,9 +703,7 @@ def test_media_404_without_render_or_when_file_is_gone(client, media_file, fake_
 def test_media_blocks_path_traversal(client, db_session, media_file, evil):
     setup = clip_setup(client, media_file)
     clip = db_session.get(Clip, uuid.UUID(setup.clip["id"]))
-    clip.output_path = (
-        evil  # the API rejects these paths on write; here we simulate tampered data
-    )
+    clip.output_path = evil  # the API rejects these paths on write; here we simulate tampered data
     db_session.flush()
     response = client.get(f"{API}/clips/{setup.clip['id']}/media")
     assert response.status_code == 422

@@ -171,7 +171,7 @@ A lock serializes transcriptions within each process so VRAM is not saturated.
 
 `POST /api/v1/clips/{id}/render` validates the clip, that the source has a file (`422`) and the rights and platform guard (`409`); it creates a `clip_render` job in `editing`, sets the clip to `rendering` and enqueues. Only clips in `candidate`, `review`, `rejected` or `error` can be re-rendered. The worker (`job_runner.execute_clip_render`) revalidates rights when it runs and:
 
-1. generates the `.srt` with `generate_clip_srt` (a pure function: it filters the segments overlapping the clip, subtracts `start_sec` and trims to the duration) or skips it if there is no transcript or no segments in range (progress 30);
+1. generates the subtitles with `generate_clip_subtitles` (`.ass` or `.srt` per `SUBTITLE_FORMAT`; it filters the segments overlapping the clip, subtracts `start_sec` and trims to the duration) or skips it if there is no transcript or no segments in range (progress 30);
 2. renders with `clip_render_service.render_clip_video` (progress 80): `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920`, burned-in subtitles (font and size from `SUBTITLE_FONT`/`SUBTITLE_FONT_SIZE`), `loudnorm=I=-14:TP=-1.5:LRA=11` and AAC 192 kbit/s at 48 kHz, MP4 with `+faststart`. It writes to `storage/processing/{job_id}.mp4` and atomically moves it to `storage/completed/{clip_id}.mp4`; the temporary file is always deleted. FFmpeg runs with `cwd=STORAGE_ROOT` and **relative paths with `/`**, which avoids the problem of drive-letter paths (`C:`) inside the `subtitles` filter on Windows;
 3. encodes according to `FFMPEG_VIDEO_ENCODER` (`auto`: NVENC and, if it fails, `libx264 -preset fast -crf 20`);
 4. leaves the clip **and** the job in `review` (100 %). It **never** moves to `approved` or `published`: approval is human (`PATCH /clips/{id}`) and again requires valid rights and an allowed platform.
@@ -211,7 +211,7 @@ See also [SECURITY.md](../SECURITY.md).
 - **MCP:** reads are not audited; each list returns up to 200 records without pagination; the enqueue tools require `JOB_DISPATCHER_MODE=arq` and a running worker. The agent can propose candidate clips but the backend has no automatic moment detection.
 - **`commercial_use_allowed` is informational.** The guard **does** validate `allowed_platforms`: if the list is not empty and the channel platform is not in it, it blocks with `409` and records a `warning` (`job.platform_blocked` / `clip.platform_blocked`). An empty list means "no restriction".
 - **No publishing or automatic clip selection:** candidates are created by hand; real publishing stays blocked by design.
-- **A single render type:** vertical 9:16 with center crop and a single subtitle style (SRT burned in, configurable font and size); no smart reframing or extra editing, and no `.ass` styling.
+- **A single render type:** vertical 9:16 with center crop and burned-in subtitles with three fixed `.ass` presets (or plain SRT); no smart reframing or extra editing.
 - **Machine dependencies:** FFmpeg must be installed and on the worker's `PATH`; the Whisper model is downloaded on first use. Transcription processes one job at a time per process.
 - **The ARQ worker must be running** for queued jobs to advance (with `JOB_DISPATCHER_MODE=arq`). If the worker stops mid-run, that job stays in `analyzing` until it is retried by hand.
 - **No `DELETE`:** only logical archiving; cleaning temporary data requires SQL.
@@ -238,9 +238,8 @@ Ordered by dependencies; none of this is implemented in `v0.2.0`.
 
 **Next (`v0.3.0`)**
 
-1. `.ass` subtitle support.
-2. A transcripts view in the dashboard.
-3. Recovery of jobs left stuck when the worker stops mid-run.
+1. A transcripts view in the dashboard.
+2. Recovery of jobs left stuck when the worker stops mid-run.
 
 **Later**
 

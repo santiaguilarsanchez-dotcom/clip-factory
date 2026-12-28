@@ -313,11 +313,11 @@ def execute_clip_render(session_factory: SessionFactory, job_id: uuid.UUID) -> N
             if not storage.resolve_in_storage(source.file_path).is_file():
                 raise BusinessValidationError("The source file does not exist on disk")
 
-            srt_text = None
+            subtitle_text = None
             if clip.transcript_id is not None:
                 transcript = db.get(Transcript, clip.transcript_id)
                 if transcript is not None:
-                    srt_text = clip_render_service.generate_clip_srt(
+                    subtitle_text = clip_render_service.generate_clip_subtitles(
                         transcript.segments, clip.start_sec, clip.end_sec
                     )
             job_service.set_progress(db, job_id, 30)
@@ -328,7 +328,7 @@ def execute_clip_render(session_factory: SessionFactory, job_id: uuid.UUID) -> N
                 source.file_path,
                 clip.start_sec,
                 clip.end_sec,
-                srt_text or None,
+                subtitle_text or None,
             )
             job_service.set_progress(db, job_id, 80)
 
