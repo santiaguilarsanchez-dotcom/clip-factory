@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 STORAGE_SUBDIRS = ("incoming", "processing", "completed", "archive")
+SubtitleFormat = Literal["srt", "ass"]
+SubtitleStylePreset = Literal["clean", "bold", "boxed"]
 
 
 class Settings(BaseSettings):
@@ -60,6 +62,8 @@ class Settings(BaseSettings):
     # restricted character set is accepted (no quotes, commas, colons or backslashes).
     subtitle_font: str = Field("Arial", pattern=r"^[A-Za-z0-9 ._-]{1,100}$")
     subtitle_font_size: int = Field(12, ge=4, le=200)
+    subtitle_format: SubtitleFormat = "ass"
+    subtitle_style_preset: SubtitleStylePreset = "clean"  # only applies to "ass"
 
     @field_validator("api_host")
     @classmethod

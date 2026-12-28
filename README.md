@@ -181,7 +181,7 @@ docs/             ARCHITECTURE.md and SETUP.md
 
 ## Roadmap (v0.3.0)
 
-- `.ass` subtitle support (richer styling than burned-in SRT).
+- `.ass` subtitle support with style presets (richer styling than burned-in SRT).
 - Transcripts view in the dashboard.
 - Recovery of jobs left stuck when the worker stops mid-run.
 

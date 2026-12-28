@@ -1,4 +1,4 @@
-"""Clip render engine: SRT subtitles and 9:16 vertical video with FFmpeg (NVENC or x264).
+"""Clip render engine: SRT/ASS subtitles and 9:16 vertical video with FFmpeg (NVENC or x264).
 
 FFmpeg ALWAYS runs with an argument list, `shell=False` and `cwd=STORAGE_ROOT`: the paths it
 receives (including the one in the `subtitles` filter) are relative and use `/`, which avoids
@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Iterator
 from typing import Any
 
 from app.core.config import get_settings
@@ -37,6 +38,43 @@ def subtitle_style() -> str:
     )
 
 
+# libass renders SRT on a 288 px tall canvas; ASS uses 1920, so SUBTITLE_FONT_SIZE is scaled
+# to look the same in both formats.
+_ASS_FONT_SCALE = TARGET_HEIGHT / 288
+
+# Colors are &HAABBGGRR (alpha 00 = opaque). Sizes and margins are in 1080x1920 pixels; the
+# bottom margin keeps text above the TikTok/Shorts interface. For BorderStyle 3 (box), libass
+# paints the box with OutlineColour and uses Outline as its padding.
+ASS_PRESETS: dict[str, dict[str, Any]] = {
+    "clean": {
+        "scale": 1.0,
+        "primary": "&H00FFFFFF",
+        "outline_colour": "&H00000000",
+        "border_style": 1,
+        "outline": 13,
+        "shadow": 0,
+        "margin_v": 400,
+    },
+    "bold": {
+        "scale": 1.25,
+        "primary": "&H0000FFFF",
+        "outline_colour": "&H00000000",
+        "border_style": 1,
+        "outline": 18,
+        "shadow": 6,
+        "margin_v": 480,
+    },
+    "boxed": {
+        "scale": 1.0,
+        "primary": "&H00FFFFFF",
+        "outline_colour": "&H00101010",
+        "border_style": 3,
+        "outline": 16,
+        "shadow": 0,
+        "margin_v": 400,
+    },
+}
+
 _SAFE_REL_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
 
 
@@ -50,13 +88,11 @@ def format_srt_timestamp(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
 
 
-def generate_clip_srt(segments: list[dict[str, Any]], start_sec: float, end_sec: float) -> str:
-    """SRT of the segments overlapping [start_sec, end_sec], relative to the clip start.
-
-    Returns "" if there are no segments in range (the render then skips subtitles).
-    """
+def _clip_cues(
+    segments: list[dict[str, Any]], start_sec: float, end_sec: float
+) -> Iterator[tuple[float, float, str]]:
+    """Segments overlapping [start_sec, end_sec] as (start, end, text) relative to the clip."""
     length = end_sec - start_sec
-    entries: list[str] = []
     for segment in segments or []:
         try:
             seg_start, seg_end = float(segment["start"]), float(segment["end"])
@@ -70,12 +106,83 @@ def generate_clip_srt(segments: list[dict[str, Any]], start_sec: float, end_sec:
         rel_start, rel_end = max(0.0, rel_start), min(length, rel_end)
         if rel_end <= rel_start:
             continue
-        entries.append(
-            f"{len(entries) + 1}\n"
-            f"{format_srt_timestamp(rel_start)} --> {format_srt_timestamp(rel_end)}\n"
-            f"{text}\n"
-        )
-    return "\n".join(entries)
+        yield rel_start, rel_end, text
+
+
+def generate_clip_srt(segments: list[dict[str, Any]], start_sec: float, end_sec: float) -> str:
+    """SRT of the segments overlapping [start_sec, end_sec], relative to the clip start.
+
+    Returns "" if there are no segments in range (the render then skips subtitles).
+    """
+    return "\n".join(
+        f"{index}\n{format_srt_timestamp(start)} --> {format_srt_timestamp(end)}\n{text}\n"
+        for index, (start, end, text) in enumerate(_clip_cues(segments, start_sec, end_sec), 1)
+    )
+
+
+def format_ass_timestamp(seconds: float) -> str:
+    """Seconds -> `H:MM:SS.cc` (ASS, centiseconds)."""
+    total_cs = max(0, round(seconds * 100))
+    hours, remainder = divmod(total_cs, 360_000)
+    minutes, remainder = divmod(remainder, 6_000)
+    secs, centis = divmod(remainder, 100)
+    return f"{hours}:{minutes:02d}:{secs:02d}.{centis:02d}"
+
+
+def escape_ass_text(text: str) -> str:
+    """Neutralize override tags and line breaks so transcript text cannot inject styling.
+
+    ASS has no escape for a backslash (doubling it does not work), so an invisible word joiner
+    after it stops libass from reading `\\N`, `\\n` or `\\h` as commands.
+    """
+    text = text.replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")
+    return "\\N".join(text.splitlines())
+
+
+def generate_clip_ass(segments: list[dict[str, Any]], start_sec: float, end_sec: float) -> str:
+    """ASS counterpart of `generate_clip_srt`, styled with SUBTITLE_STYLE_PRESET."""
+    events = [
+        f"Dialogue: 0,{format_ass_timestamp(start)},{format_ass_timestamp(end)},"
+        f"Default,,0,0,0,,{escape_ass_text(text)}"
+        for start, end, text in _clip_cues(segments, start_sec, end_sec)
+    ]
+    if not events:
+        return ""
+    s = get_settings()
+    p = ASS_PRESETS[s.subtitle_style_preset]
+    size = round(s.subtitle_font_size * _ASS_FONT_SCALE * p["scale"])
+    style = (
+        f"Default,{s.subtitle_font},{size},{p['primary']},&H000000FF,{p['outline_colour']},"
+        f"&H80000000,-1,0,0,0,100,100,0,0,{p['border_style']},{p['outline']},{p['shadow']},"
+        f"2,80,80,{p['margin_v']},1"
+    )
+    lines = [
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        f"PlayResX: {TARGET_WIDTH}",
+        f"PlayResY: {TARGET_HEIGHT}",
+        "WrapStyle: 0",
+        "ScaledBorderAndShadow: yes",
+        "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
+        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        f"Style: {style}",
+        "",
+        "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+        *events,
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def generate_clip_subtitles(
+    segments: list[dict[str, Any]], start_sec: float, end_sec: float
+) -> str:
+    """Subtitles in the configured SUBTITLE_FORMAT ("" when nothing is in range)."""
+    generate = generate_clip_ass if get_settings().subtitle_format == "ass" else generate_clip_srt
+    return generate(segments, start_sec, end_sec)
 
 
 # --- render --------------------------------------------------------------------------------
@@ -116,7 +223,9 @@ def build_ffmpeg_args(
     if subtitle_rel:
         if not _SAFE_REL_PATH.match(subtitle_rel):
             raise MediaProcessingError("Invalid subtitle path")
-        video_filter += f",subtitles='{subtitle_rel}':force_style='{subtitle_style()}'"
+        video_filter += f",subtitles='{subtitle_rel}'"
+        if subtitle_rel.endswith(".srt"):  # ASS files carry their own styles
+            video_filter += f":force_style='{subtitle_style()}'"
     args = [
         ffmpeg,
         "-hide_banner",
@@ -147,7 +256,7 @@ def render_clip_video(
     source_file_path: str,
     start_sec: float,
     end_sec: float,
-    srt_text: str | None = None,
+    subtitle_text: str | None = None,
     encoder: str | None = None,
 ) -> dict[str, Any]:
     """Render the clip at 1080x1920 (MP4, +faststart) to `completed/{clip_id}.mp4`.
@@ -166,7 +275,9 @@ def render_clip_video(
     source_rel = storage.to_relative(source)
     temp_rel = f"processing/{job_id}.mp4"
     final_rel = f"completed/{clip_id}.mp4"
-    srt_rel = f"completed/{clip_id}.srt" if srt_text and srt_text.strip() else None
+    subtitle_rel = None
+    if subtitle_text and subtitle_text.strip():
+        subtitle_rel = f"completed/{clip_id}.{settings.subtitle_format}"
     temp_path = storage.resolve_in_storage(temp_rel)
     final_path = storage.resolve_in_storage(final_rel)
 
@@ -184,17 +295,17 @@ def render_clip_video(
 
     temp_path.parent.mkdir(parents=True, exist_ok=True)
     final_path.parent.mkdir(parents=True, exist_ok=True)
-    srt_path = storage.resolve_in_storage(srt_rel) if srt_rel else None
+    subtitle_path = storage.resolve_in_storage(subtitle_rel) if subtitle_rel else None
     started = time.monotonic()
     encoder_used: str | None = None
     last_error = ""
     try:
-        if srt_path is not None and srt_text:
-            srt_path.write_text(srt_text, encoding="utf-8")
+        if subtitle_path is not None and subtitle_text:
+            subtitle_path.write_text(subtitle_text, encoding="utf-8")
         candidates = _encoder_sequence(encoder or settings.ffmpeg_video_encoder)
         for index, candidate in enumerate(candidates):
             args = build_ffmpeg_args(
-                ffmpeg, source_rel, temp_rel, start_sec, end_sec, candidate, has_audio, srt_rel
+                ffmpeg, source_rel, temp_rel, start_sec, end_sec, candidate, has_audio, subtitle_rel
             )
             result = media_service.run_tool(args, RENDER_TIMEOUT_SECONDS, cwd=root)
             if result.returncode == 0 and temp_path.is_file():
@@ -211,8 +322,8 @@ def render_clip_video(
         size = temp_path.stat().st_size
         os.replace(temp_path, final_path)  # atomic move within the same volume
     except Exception:
-        if srt_path is not None:
-            srt_path.unlink(missing_ok=True)
+        if subtitle_path is not None:
+            subtitle_path.unlink(missing_ok=True)
         raise
     finally:
         temp_path.unlink(missing_ok=True)
@@ -225,10 +336,10 @@ def render_clip_video(
     )
     return {
         "output_rel_path": final_rel,
-        "subtitle_rel_path": srt_rel,
+        "subtitle_rel_path": subtitle_rel,
         "encoder_used": encoder_used,
         "file_size_bytes": size,
         "duration_seconds": round(float(output_info["duration_seconds"] or 0.0), 3),
         "has_audio": has_audio,
-        "has_subtitles": srt_rel is not None,
+        "has_subtitles": subtitle_rel is not None,
     }

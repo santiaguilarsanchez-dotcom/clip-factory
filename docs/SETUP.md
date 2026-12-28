@@ -43,7 +43,9 @@ Local transcription, rendering and subtitles (all optional; defaults are the `.e
 | `FFMPEG_BIN` / `FFPROBE_BIN` | `ffmpeg` / `ffprobe` (default) | Name or full path of the binaries if they are not on `PATH`. |
 | `FFMPEG_VIDEO_ENCODER` | `auto` (default), `h264_nvenc`, `libx264` | Clip render encoder. `auto` uses the NVIDIA GPU (`h264_nvenc`) and falls back to CPU (`libx264`, `-preset fast -crf 20`) if it fails. |
 | `STALE_JOB_TIMEOUT_SECONDS` | `1800` (default) | On startup and every 5 minutes, the worker moves `analyzing`/`editing` jobs with no progress for this long, and no longer in the queue, to `error` (their `rendering` clips too) so they can be retried. Must be greater than 0. |
-| `SUBTITLE_FONT` / `SUBTITLE_FONT_SIZE` | `Arial` / `12` (default) | Font name and size for burned-in subtitles. The font must be installed on the machine. Only letters, digits, spaces, `.`, `_` and `-` are accepted. |
+| `SUBTITLE_FONT` / `SUBTITLE_FONT_SIZE` | `Arial` / `12` (default) | Font name and size for burned-in subtitles. The font must be installed on the machine. Only letters, digits, spaces, `.`, `_` and `-` are accepted. The size means the same in both formats (`.ass` scales it to the 1080x1920 canvas). |
+| `SUBTITLE_FORMAT` | `ass` (default), `srt` | `ass` writes styled subtitles using the preset below; `srt` keeps the previous plain look. |
+| `SUBTITLE_STYLE_PRESET` | `clean` (default), `bold`, `boxed` | `.ass` only. `clean`: white with black outline. `bold`: 25% larger yellow text, thick outline and shadow. `boxed`: white on a solid dark box. All bottom-centered, above the TikTok/Shorts interface. |
 
 Optional for the dashboard: `dashboard/.env.example` defines `VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1` (also the default). Copy it to `dashboard/.env` only if you need a different URL.
 
@@ -164,7 +166,7 @@ ffmpeg -version
 ffprobe -version
 ```
 
-If you prefer not to touch `PATH`, set the full path in `FFMPEG_BIN` and `FFPROBE_BIN` in `.env`. `/settings` in the dashboard (and the informational `tools` field of `/api/v1/health`) shows whether they are detected.
+If you prefer not to touch `PATH`, set the full path in `FFMPEG_BIN` and `FFPROBE_BIN` in `.env`. `/settings` in the dashboard (and the informational `tools` field of `/api/v1/health`) shows whether they are detected. `GET /api/v1/settings` also reports `subtitle_format`, `subtitle_style_preset` and `subtitle_style_presets`.
 
 **2. NVIDIA GPU (optional).** The `cuda` extra installs the CUDA libraries as Python packages: you do **not** need the CUDA Toolkit, only the NVIDIA driver. On Windows the backend registers those folders automatically before loading the model. With `WHISPER_DEVICE=auto`, if there is no GPU or CUDA fails, it uses CPU (`int8`) without errors.
 
@@ -188,7 +190,7 @@ Replace `<SOURCE_ID>`. The body is optional (`channel_id`, `language`, `priority
 Turns a range of a source into a vertical **1080x1920** MP4 with normalized audio (`loudnorm`, AAC 192 kbit/s at 48 kHz) and burned-in subtitles if the clip has a transcript. Requires FFmpeg, the API, the worker and Redis.
 
 1. The source needs a `file_path` (relative to `storage/`) pointing to an existing file, and verified, current `Rights`.
-2. Create a candidate clip (the dashboard **Clips** view, or `POST /api/v1/clips`) with `source_id`, `start_sec`, `end_sec` and, optionally, `channel_id` and `transcript_id`. With `transcript_id`, the segments inside the range become an `.srt` relative to the clip start; with no transcript or no segments in range, the clip renders without subtitles.
+2. Create a candidate clip (the dashboard **Clips** view, or `POST /api/v1/clips`) with `source_id`, `start_sec`, `end_sec` and, optionally, `channel_id` and `transcript_id`. With `transcript_id`, the segments inside the range become an `.ass` (or `.srt`, see `SUBTITLE_FORMAT`) file relative to the clip start; with no transcript or no segments in range, the clip renders without subtitles.
 3. Render from the dashboard (**Render**) or the API:
 
 ```bash
@@ -199,7 +201,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/clips/<CLIP_ID>/render
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/clips/<CLIP_ID>/render
 ```
 
-It answers `202` with the job (`clip_render`). The worker moves it through `editing` (10, 30, 80 %) to `review` (100 %) and leaves `storage/completed/<clip_id>.mp4` (and `<clip_id>.srt`). The render is first written to `storage/processing/<job_id>.mp4` and moved when done; the temporary file is always deleted.
+It answers `202` with the job (`clip_render`). The worker moves it through `editing` (10, 30, 80 %) to `review` (100 %) and leaves `storage/completed/<clip_id>.mp4` (and `<clip_id>.ass` or `.srt`). The render is first written to `storage/processing/<job_id>.mp4` and moved when done; the temporary file is always deleted.
 
 - **Mandatory human review:** the clip and the job always end in `review`, never `approved` or `published`. Approving (`PATCH /api/v1/clips/<CLIP_ID>` with `{"status":"approved"}`, or the **Approve** button in the preview) requires verified, current rights and an allowed channel platform (`409` otherwise). Publishing stays disabled.
 - **Errors:** `422` if `file_path` or the file is missing; `409` if there are no valid rights, the platform is not allowed, or the clip is already rendering (or approved). If the render fails, the job and the clip end in `error` with the reason, and can be retried.

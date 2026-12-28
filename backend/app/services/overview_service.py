@@ -1,12 +1,13 @@
 """General overview, logs and public settings (no secrets)."""
 
 import uuid
+from typing import get_args
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import __version__
-from app.core.config import get_settings
+from app.core.config import SubtitleStylePreset, get_settings
 from app.models import (
     Channel,
     ChannelStatus,
@@ -85,6 +86,9 @@ def get_public_settings() -> AppSettingsPublic:
         redis={"host": s.redis_host, "port": s.redis_port},
         media_tools=tools,
         video_encoder=s.ffmpeg_video_encoder,
+        subtitle_format=s.subtitle_format,
+        subtitle_style_preset=s.subtitle_style_preset,
+        subtitle_style_presets=list(get_args(SubtitleStylePreset)),
         whisper={
             "model": s.whisper_model,
             "device": s.whisper_device,

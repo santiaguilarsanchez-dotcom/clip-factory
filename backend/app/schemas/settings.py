@@ -41,6 +41,9 @@ class AppSettingsPublic(BaseModel):
     job_dispatcher_mode: str
     media_tools: dict[str, MediaToolStatus]
     video_encoder: str
+    subtitle_format: str
+    subtitle_style_preset: str
+    subtitle_style_presets: list[str]
     whisper: WhisperPublic
     database: DatabasePublic
     redis: EndpointPublic
