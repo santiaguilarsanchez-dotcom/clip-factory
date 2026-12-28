@@ -1,8 +1,8 @@
 # Security Policy
 
-## Security model (v0.2)
+## Security model (v0.3)
 
-CLIP FACTORY v0.2 is a **local-first** tool and has **no authentication or authorization**.
+CLIP FACTORY v0.3 is a **local-first** tool and has **no authentication or authorization**.
 The REST API, the local MCP server (stdio) and the dashboard all trust the loopback interface.
 
 - Run it only on `127.0.0.1` / `localhost`. The backend refuses non-local `API_HOST` and
@@ -13,7 +13,7 @@ The REST API, the local MCP server (stdio) and the dashboard all trust the loopb
 - PostgreSQL and Redis in `infrastructure/docker-compose.yml` are published on `127.0.0.1` only.
   Keep it that way and set your own `POSTGRES_PASSWORD` in `.env` (never commit `.env`).
 - If you need remote access, put authentication in front of it yourself; built-in auth is not
-  planned for v0.2.
+  planned for v0.3.
 
 ## Supported versions
 

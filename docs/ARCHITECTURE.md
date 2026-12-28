@@ -1,4 +1,4 @@
-# Architecture: CLIP FACTORY `v0.2.0` (Local Media Pipeline and MCP)
+# Architecture: CLIP FACTORY `v0.3.0` (Local Media Pipeline and MCP)
 
 This document describes what is **actually built**: the `v0.1.0` base (data, rights, API and dashboard) and the full second phase (transcripts and clips; ARQ worker on Redis; local transcription with faster-whisper; Clip Engine with FFmpeg/NVENC and the `/clips` view; local MCP server), its decisions, its known limits and the roadmap.
 
@@ -213,12 +213,12 @@ See also [SECURITY.md](../SECURITY.md).
 - **No publishing or automatic clip selection:** candidates are created by hand; real publishing stays blocked by design.
 - **A single render type:** vertical 9:16 with center crop and burned-in subtitles with three fixed `.ass` presets (or plain SRT); no smart reframing or extra editing.
 - **Machine dependencies:** FFmpeg must be installed and on the worker's `PATH`; the Whisper model is downloaded on first use. Transcription processes one job at a time per process.
-- **The ARQ worker must be running** for queued jobs to advance (with `JOB_DISPATCHER_MODE=arq`). If the worker stops mid-run, that job stays in `analyzing` until it is retried by hand.
+- **The ARQ worker must be running** for queued jobs to advance (with `JOB_DISPATCHER_MODE=arq`). If the worker stops mid-run, a sweep (at worker startup and every 5 minutes) moves jobs that are no longer queued and have been idle in `analyzing`/`editing` for `STALE_JOB_TIMEOUT_SECONDS` (default 1800) to `error`, and their `rendering` clip too; retrying them is still manual.
 - **No `DELETE`:** only logical archiving; cleaning temporary data requires SQL.
-- **Basic pagination:** `limit` (max 500) and `offset`, no totals; the dashboard loads up to 500 records per list. The dashboard shows clips (`/clips`) but not yet transcripts.
+- **Basic pagination:** `limit` (max 500) and `offset`, no totals; the dashboard loads up to 500 records per list. The dashboard shows clips (`/clips`) and transcripts.
 - **No full state machine for clips:** the move to `approved` is protected (rights and platform) and rendering only starts from certain states; other changes through `PATCH` are free.
 - **Backend dependencies are not pinned** (`pyproject.toml`, no lockfile); ARQ forces `redis-py` 5.x. The dashboard does pin versions with `package-lock.json`.
-- **No dashboard tests:** the interface is verified with `tsc`, the build and manual testing. The backend has 200 automated tests (FFmpeg and Whisper are mocked in them; real execution was verified by hand with NVENC and CUDA). CI runs the backend checks and the dashboard build.
+- **No dashboard tests:** the interface is verified with `tsc`, the build and manual testing. The backend has 237 automated tests (FFmpeg and Whisper are mocked in them; real execution was verified by hand with NVENC and CUDA). CI runs the backend checks and the dashboard build.
 - **No retention policy** for `system_logs`.
 
 ## 8. Integration map
@@ -234,20 +234,21 @@ See also [SECURITY.md](../SECURITY.md).
 
 ## 9. Roadmap
 
-Ordered by dependencies; none of this is implemented in `v0.2.0`.
+Ordered by dependencies; none of this is implemented in `v0.3.0`.
 
-**Next (`v0.3.0`)**
+**Next (`v0.4.0`)**
 
-1. A transcripts view in the dashboard.
-2. Recovery of jobs left stuck when the worker stops mid-run.
+1. Frontend test suite (Vitest + React Testing Library) for core dashboard flows.
+2. Surface subtitle format and style presets in the dashboard `Settings` view.
+3. Smart framing/crop options for 9:16 vertical renders.
 
 **Later**
 
 4. **Local API authentication.** A prerequisite for any integration that leaves the machine (n8n, another computer). Options: a local header token, or users with roles; the MCP server would stay local.
-5. **Operations and quality.** Pin backend dependencies (lockfile), dashboard tests, `system_logs` retention and PostgreSQL backups.
+5. **Operations and quality.** Pin backend dependencies (lockfile), `system_logs` retention and PostgreSQL backups.
 6. **Full pipeline dashboard.** Edit a clip range, batch approval, and show `component="mcp"` activity and the dispatcher mode.
 7. **Assisted clip selection.** Let an AI client (via MCP) or a local service score moments in the transcript and propose candidates with `editorial_score`; always as `candidate`, never skipping human review.
-8. **Advanced render.** Smart reframing (face tracking), word-level subtitles, other aspect ratios and codecs; GPU scheduling for several concurrent jobs.
+8. **Advanced render.** Face-tracking reframing (beyond the `v0.4.0` framing options), word-level subtitles, other aspect ratios and codecs; GPU scheduling for several concurrent jobs.
 9. **Finer rights rules.** Also enforce `commercial_use_allowed` and per-channel restrictions; alerts for permissions about to expire.
 10. **n8n.** Local automations on `/api/v1` (with authentication), for example notifications when a clip reaches `review`.
 11. **Assisted publishing (explicit decision).** Only with per-clip human approval, a configuration flag, full auditing and prior legal review; it is blocked by design today and nothing enables it implicitly.

@@ -1,4 +1,4 @@
-# Setup: CLIP FACTORY v0.2.0
+# Setup: CLIP FACTORY v0.3.0
 
 Reproducible setup for Windows 11, macOS and Linux. Every command assumes you start from the **repository root** unless stated otherwise. Each step gives a Bash version (macOS/Linux) and a PowerShell version (Windows).
 

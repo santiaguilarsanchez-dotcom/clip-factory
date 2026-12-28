@@ -7,7 +7,7 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](backend/pyproject.toml)
 [![React 19](https://img.shields.io/badge/React-19-61dafb.svg)](dashboard/package.json)
 
-> **Version `v0.2.0`.** Everything runs on your machine; no service listens outside `127.0.0.1`.
+> **Version `v0.3.0`.** Everything runs on your machine; no service listens outside `127.0.0.1`.
 
 ## Architecture
 
@@ -179,11 +179,11 @@ docs/             ARCHITECTURE.md and SETUP.md
 - [Setup guide, MCP connection and troubleshooting](docs/SETUP.md)
 - [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-## Roadmap (v0.3.0)
+## Roadmap (v0.4.0)
 
-- `.ass` subtitle support with style presets (richer styling than burned-in SRT).
-- Transcripts view in the dashboard.
-- Recovery of jobs left stuck when the worker stops mid-run.
+- Frontend test suite (Vitest + React Testing Library) for core dashboard flows.
+- Surface subtitle format and style presets in the Dashboard `Settings` view.
+- Smart framing/crop options for 9:16 vertical renders.
 
 ## License
 

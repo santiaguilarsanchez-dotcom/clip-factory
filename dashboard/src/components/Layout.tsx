@@ -71,7 +71,7 @@ export default function Layout() {
             <Clapperboard size={18} className="text-sky-400" />
             <span className="text-sm font-semibold tracking-wide text-slate-100">CLIP FACTORY</span>
             <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-              v0.2
+              v0.3
             </span>
           </div>
           <div

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "clip-factory-backend"
-version = "0.2.0"
+version = "0.3.0"
 description = "CLIP FACTORY backend: local media pipeline, rights guard and MCP server"
 readme = "README.md"  # setuptools cannot read a README outside the project directory
 license = "MIT"
